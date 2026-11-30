@@ -12,7 +12,7 @@ var CONFIG = {
   ROOT_FOLDER: 'ICTD Procedures',
   SHEET_ID: '1W-MpIPo0-yIjiPG3cItoRuK-KUxAN2toXmiT6ElXqfQ',   // «سجل الإجراءات - ICTD»
   ROOT_ID: '1issOhYeySZwJl-ziVkzRYssdVb746a_Q',                // «ICTD Procedures» folder
-  ASSETS_BASE: 'https://ictsru.github.io/PROC/assets/logos/'   // logos embedded in Drive PDFs
+  ASSETS_BASE: 'https://raw.githubusercontent.com/ICTSRU/PROC/main/assets/logos/'   // logos embedded in Drive PDFs
 };
 var SH = { PROC:'Procedures', STEPS:'Steps', POL:'Policies', HIST:'History', ACC:'AccessLog', USERS:'Users' };
 var PROC_COLS = ['Code','Title','TitleEn','PolicyCode','PolicyTitle','Section','Owner','Status','Version','Approvals','SLA','StepsCount','UpdatedBy','UpdatedAt','FolderUrl','PdfUrl','DataJSON'];
@@ -245,7 +245,7 @@ function e_(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function 
 function docHtml_(p) {
   var sru = logo_('logo-sru.png'), ictd = logo_('logo-ictd.png');
   var img = function (src, alt) { return src ? '<img src="' + src + '" style="height:40px">' : '<b style="color:#501e8c">' + alt + '</b>'; };
-  var h4 = function (t) { return '<h4 style="background:#501e8c;color:#fff;padding:4px 10px;margin:12px 0 6px;font-size:13px">' + t + '</h4>'; };
+  var h4 = function (t) { var m = String(t).match(/^(\d+)\.\s*(.*)$/); return '<h4 style="color:#3a1464;border-bottom:1px solid #d9d0e8;padding:0 0 4px;margin:14px 0 6px;font-size:13px">' + (m ? '<span style="display:inline-block;width:20px;height:20px;line-height:20px;text-align:center;border-radius:10px;background:#501e8c;color:#fff;font-size:11px;margin-left:6px">' + m[1] + '</span>' + m[2] : t) + '</h4>'; };
   var steps = (p.steps || []).map(function (s, i) { return '<tr><td style="text-align:center;font-weight:bold;color:#501e8c">' + (i + 1) + '</td><td><b>' + e_(s.role) + '</b></td><td>' + e_(s.action) + '</td></tr>'; }).join('');
   var td = 'border:1px solid #d9d0e8;padding:5px 7px;vertical-align:top';
   return '<html dir="rtl"><head><meta charset="utf-8"><style>body{font-family:Arial,Tahoma;font-size:11.5px;color:#241436;margin:24px}table{width:100%;border-collapse:collapse}td,th{' + td + '}th{background:#f0ebf8;color:#3a1464;text-align:right}</style></head><body>' +
