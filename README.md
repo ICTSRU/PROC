@@ -44,6 +44,12 @@ CHANGELOG.md
 4. الكتالوج مرفوع مسبقًا إلى الـ Sheet (لا حاجة لخطوة «رفع الكتالوج الأولي»).
 5. (اختياري) شغّل `generateAllPdfs()` لإنشاء ملفات PDF لكل الإجراءات دفعة واحدة في Drive.
 
+## طريقة تسجيل الدخول (بدون OAuth Client ID)
+- صفحة GitHub تعرض شاشة ITOC ثم تنقل المستخدم إلى تطبيق Apps Script (زر «تسجيل الدخول بحساب الجامعة»).
+- التطبيق منشور بصلاحية **Anyone within Sulaiman Al Rajhi University** (`"access": "DOMAIN"`)، فيتولى Google تسجيل الدخول ولا يقبل إلا حسابات `@sr.edu.sa`.
+- تُبنى `apps-script/Index.html` تلقائيًا من `index.html` أثناء النشر (`scripts/make-gas-index.js`) — مصدر واحد للواجهة.
+- يظل خيار `GOOGLE_CLIENT_ID` متاحًا مستقبلًا للعمل المباشر من صفحة GitHub.
+
 ## الأدوار
 | الدور | الصلاحيات |
 |---|---|

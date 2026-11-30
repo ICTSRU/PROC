@@ -303,9 +303,13 @@ document.addEventListener("error",e=>{const im=e.target;if(im.tagName==="IMG"&&i
 const state = { user:null, role:"viewer", token:null, policies:[], procs:[], cur:null, curOrig:null, mode:"local" };
 
 /* ---------- backend adapter ---------- */
+const IN_GAS = !!(window.google && google.script && google.script.run);   // running inside the Apps Script web app
 const API = {
-  get remote(){return !!CONFIG.API_URL;},
+  get remote(){return IN_GAS || !!CONFIG.API_URL;},
   async call(action, payload={}){
+    if(IN_GAS) return new Promise((res,rej)=>google.script.run
+      .withSuccessHandler(r=>r&&r.ok?res(r.data):rej(new Error((r&&r.error)||"خطأ في الخادم")))
+      .withFailureHandler(e=>rej(new Error(e&&e.message||String(e)))).api(JSON.stringify({action,...payload})));
     if(!this.remote) return Local.call(action,payload);
     const r = await fetch(CONFIG.API_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({action,token:state.token,...payload})});
     const j = await r.json(); if(!j.ok) throw new Error(j.error||"خطأ في الخادم"); return j.data;
@@ -336,8 +340,11 @@ const Local = {
 /* ---------- auth ---------- */
 function parseJwt(t){const b=t.split(".")[1].replace(/-/g,"+").replace(/_/g,"/");return JSON.parse(decodeURIComponent(atob(b).split("").map(c=>"%"+("00"+c.charCodeAt(0).toString(16)).slice(-2)).join("")));}
 function initSignIn(){
-  if(!CONFIG.GOOGLE_CLIENT_ID){ $("#demoBtn").classList.remove("hidden");
-    if(CONFIG.API_URL) $("#siErr").textContent="لم يُضبط معرّف Google (GOOGLE_CLIENT_ID) بعد — الاتصال بالخادم غير متاح، ويمكن التجربة محليًا.";
+  if(IN_GAS){ $("#siErr").textContent=""; $("#gbtn").innerHTML='<div class="muted">جارٍ التحقق من حساب الجامعة…</div>'; start(null,null); return; }
+  if(!CONFIG.GOOGLE_CLIENT_ID){
+    /* ITOC sign-in screen → Apps Script web app (domain-restricted: Google signs the user in with @sr.edu.sa) */
+    if(CONFIG.API_URL){ $("#gbtn").innerHTML=`<a class="btn" style="padding:10px 22px;font-size:15px;text-decoration:none" href="${CONFIG.API_URL}" target="_top">تسجيل الدخول بحساب الجامعة</a>`; }
+    $("#demoBtn").classList.remove("hidden"); $("#demoBtn").className="btn ghost sm"; $("#demoBtn").textContent="تجربة محلية دون اتصال";
     $("#demoBtn").onclick=()=>{CONFIG.API_URL="";start({email:"demo@sr.edu.sa",name:"مستخدم تجريبي"},null);}; return; }
   const go=()=>{ if(!window.google||!google.accounts){return setTimeout(go,200);}
     google.accounts.id.initialize({client_id:CONFIG.GOOGLE_CLIENT_ID,hd:CONFIG.ALLOWED_DOMAIN,auto_select:true,callback:r=>{
@@ -352,14 +359,16 @@ async function start(user,token){
   state.user=user;state.token=token;
   try{
     const me=await API.call("whoami");state.role=me.role||"viewer";
+    if(!user){user={email:me.email,name:me.name||me.email};state.user=user;}
     $("#signin").classList.add("hidden");
     $("#uName").textContent=user.name+" · "+user.email;
     $("#uRole").textContent={admin:"مسؤول",editor:"محرر",viewer:"اطلاع"}[state.role]||state.role;
-    if(!API.remote){$("#modebar").textContent="الوضع التجريبي المحلي: التعديلات تُحفظ في هذا المتصفح فقط. لربط Google Sheet وDrive أدخل رابط Apps Script في CONFIG.API_URL.";$("#modebar").classList.remove("hidden");}
+    if(!API.remote&&!IN_GAS){$("#modebar").textContent="الوضع التجريبي المحلي: التعديلات تُحفظ في هذا المتصفح فقط. لربط Google Sheet وDrive أدخل رابط Apps Script في CONFIG.API_URL.";$("#modebar").classList.remove("hidden");}
     applyRole(); await reload(); route("catalog");
   }catch(e){$("#siErr").textContent=e.message;$("#signin").classList.remove("hidden");}
 }
-$("#signOut").onclick=()=>{try{google.accounts.id.disableAutoSelect();}catch(e){}location.reload();};
+$("#signOut").onclick=()=>{try{google.accounts.id.disableAutoSelect();}catch(e){}
+  if(IN_GAS){window.open("https://accounts.google.com/Logout","_top");return;} location.reload();};
 function applyRole(){
   const canEdit=state.role==="admin"||state.role==="editor";
   $$("[data-admin]").forEach(el=>el.classList.toggle("hidden",state.role!=="admin"));

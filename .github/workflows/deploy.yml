@@ -59,6 +59,7 @@ jobs:
         run: |
           npm i -g @google/clasp@2.4.2
           echo "$CLASPRC_JSON" > ~/.clasprc.json
+          node scripts/make-gas-index.js
           cd apps-script
           echo "{\"scriptId\":\"$SCRIPT_ID\",\"rootDir\":\".\"}" > .clasp.json
           clasp push -f

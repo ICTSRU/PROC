@@ -49,8 +49,29 @@ function ss_() { return SpreadsheetApp.openById(PropertiesService.getScriptPrope
 function root_() { return DriveApp.getFolderById(PropertiesService.getScriptProperties().getProperty('ROOT_ID') || CONFIG.ROOT_ID); }
 
 /* ================= HTTP ================= */
-function doGet() {
-  return ContentService.createTextOutput(JSON.stringify({ ok: true, app: 'ICTD Procedures API', version: APP_VERSION })).setMimeType(ContentService.MimeType.JSON);
+function doGet(e) {
+  if (e && e.parameter && e.parameter.ping) return ContentService.createTextOutput(JSON.stringify({ ok: true, app: 'ICTD Procedures API', version: APP_VERSION })).setMimeType(ContentService.MimeType.JSON);
+  // Full platform served from Apps Script (deployment access: sr.edu.sa domain → Google handles sign-in)
+  return HtmlService.createHtmlOutputFromFile('Index')
+    .setTitle('منصة الإجراءات التشغيلية · ICTD Procedures v' + APP_VERSION)
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
+}
+
+/* google.script.run entry point — identity comes from the signed-in Google session */
+function api(reqJson) {
+  try {
+    var req = JSON.parse(reqJson || '{}');
+    return { ok: true, data: route_(req, sessionUser_()) };
+  } catch (err) { return { ok: false, error: String(err.message || err) }; }
+}
+function sessionUser_() {
+  var email = String(Session.getActiveUser().getEmail() || '').toLowerCase();
+  if (!email) throw new Error('تعذّر التعرف على الحساب — سجّل الدخول بحساب الجامعة @' + CONFIG.ALLOWED_DOMAIN);
+  if (!email.endsWith('@' + CONFIG.ALLOWED_DOMAIN)) throw new Error('يُسمح فقط بحسابات @' + CONFIG.ALLOWED_DOMAIN);
+  var name = email.split('@')[0];
+  try { var v = ss_().getSheetByName(SH.USERS).getDataRange().getValues(); for (var i = 1; i < v.length; i++) if (String(v[i][0]).toLowerCase() === email && v[i][2]) name = v[i][2]; } catch (e) { }
+  return { email: email, name: name, role: roleOf_(email) };
 }
 function doPost(e) {
   var out;
