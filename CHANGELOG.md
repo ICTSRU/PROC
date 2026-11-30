@@ -1,5 +1,8 @@
 # CHANGELOG — ICTD Procedures Platform
 
+## v1.6 — 2026-11-30
+- تسجيل الدخول عبر تطبيق Apps Script المقيّد بنطاق sr.edu.sa بدلًا من GOOGLE_CLIENT_ID، مع بناء Index.html تلقائيًا من index.html
+
 ## v1.5 — 2026-11-30
 - إصلاح نشر وسم الإصدار قبل إنشاء GitHub Release
 
