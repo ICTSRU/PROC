@@ -1,5 +1,8 @@
 # CHANGELOG — ICTD Procedures Platform
 
+## v1.4 — 2026-11-30
+- إضافة الشعارات الرسمية (SRU · ICTD · ITOC) في assets/logos وإظهار شعار ITOC داخل إطار أبيض في التذييل ربط شعارات ملفات PDF في Drive بصفحة GitHub (ASSETS_BASE) إضافة سير عمل الإصدار والنشر التلقائي وملفات VERSION وscripts و.gitignore الوضع التجريبي يعمل محليًا عند عدم ضبط GOOGLE_CLIENT_ID
+
 ## v1.3 — 2026-11-30
 - أتمتة التحديث: GitHub Actions يرفع الإصدار تلقائيًا مع كل push (قاعدة 1.9 → 2.0) ويحدّث VERSION وشارة الصفحة وCode.gs وCHANGELOG من رسائل الـ commits.
 - نشر تلقائي إلى Apps Script على نفس الـ Deployment (رابط /exec ثابت) عبر clasp وأسرار المستودع.
