@@ -1,5 +1,8 @@
 # CHANGELOG — ICTD Procedures Platform
 
+## v1.5 — 2026-11-30
+- إصلاح نشر وسم الإصدار قبل إنشاء GitHub Release
+
 ## v1.4 — 2026-11-30
 - إضافة الشعارات الرسمية (SRU · ICTD · ITOC) في assets/logos وإظهار شعار ITOC داخل إطار أبيض في التذييل ربط شعارات ملفات PDF في Drive بصفحة GitHub (ASSETS_BASE) إضافة سير عمل الإصدار والنشر التلقائي وملفات VERSION وscripts و.gitignore الوضع التجريبي يعمل محليًا عند عدم ضبط GOOGLE_CLIENT_ID
 
