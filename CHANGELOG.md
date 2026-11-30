@@ -1,5 +1,14 @@
 # CHANGELOG — ICTD Procedures Platform
 
+## v1.3 — 2026-11-30
+- أتمتة التحديث: GitHub Actions يرفع الإصدار تلقائيًا مع كل push (قاعدة 1.9 → 2.0) ويحدّث VERSION وشارة الصفحة وCode.gs وCHANGELOG من رسائل الـ commits.
+- نشر تلقائي إلى Apps Script على نفس الـ Deployment (رابط /exec ثابت) عبر clasp وأسرار المستودع.
+- إنشاء GitHub Release تلقائيًا مع حزمة ICTD-Procedures-vX.Y.zip.
+- إضافة ملفات VERSION وscripts/bump-version.js و.gitignore.
+
+## v1.2 — 2026-11-30
+- تثبيت رابط Apps Script Web App في `CONFIG.API_URL` داخل index.html (تعمل الصفحة متصلة بالـ Sheet وDrive مباشرة).
+
 ## v1.1 — 2026-11-30
 - إنشاء Google Sheet «سجل الإجراءات - ICTD» (6 أوراق) محمَّلًا بالكتالوج: 116 إجراء و434 خطوة و25 سياسة.
 - إنشاء مجلد Drive «ICTD Procedures» و26 مجلدًا فرعيًا (مجلد لكل سياسة + ICTD-GEN) وربطها في عمود FolderUrl.

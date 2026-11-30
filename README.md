@@ -1,5 +1,7 @@
 # منصة الإجراءات التشغيلية · ICTD Procedures Platform
 
+🔗 **الصفحة:** https://ictsru.github.io/PROC/
+
 قائمة الإجراءات المشتقة من سياسات الإدارة التنفيذية للاتصالات وتقنية المعلومات (25 سياسة: ICTD-01P … ICTD-025P) في **قالب موحّد**، مع إمكانية تعديل كل إجراء وحفظه.
 
 | الطبقة | التقنية |
@@ -11,12 +13,14 @@
 ## محتويات الحزمة
 ```
 index.html                 الواجهة (الكتالوج الأولي مضمَّن)
-assets/logos/              ضع هنا: logo-sru.png · logo-ictd.png · logo-itoc.png
+assets/logos/              logo-sru.png · logo-ictd.png · logo-itoc.png (الشعارات الرسمية)
 apps-script/Code.gs        الواجهة الخلفية
 apps-script/appsscript.json
 data/procedures.json       الكتالوج الأولي (116 إجراء)
 data/procedures.csv        القائمة بصيغة CSV (تفتح في Excel / Google Sheets)
-.github/workflows/deploy.yml   نشر تلقائي GitHub → Apps Script (clasp)
+.github/workflows/deploy.yml   رفع الإصدار + نشر Apps Script + Release تلقائيًا
+scripts/bump-version.js    سكربت رفع الإصدار
+VERSION                    رقم الإصدار الحالي
 CHANGELOG.md
 ```
 
@@ -36,7 +40,7 @@ CHANGELOG.md
    - Deploy ← New deployment ← Web app: *Execute as: Me* · *Who has access: Anyone* ← انسخ رابط `/exec`.
      > الوصول «Anyone» مطلوب لأن الصفحة على GitHub؛ الحماية تتم بالتحقق من رمز Google لكل طلب، ورفض أي حساب خارج `@sr.edu.sa`.
 2. **Google Cloud**: أنشئ OAuth Client ID من نوع *Web application* وأضف نطاق GitHub Pages في *Authorized JavaScript origins*.
-3. **index.html**: ضع `API_URL` و`GOOGLE_CLIENT_ID` في كائن `CONFIG`، وانسخ الشعارات الثلاثة إلى `assets/logos/`.
+3. **index.html**: رابط `API_URL` مثبّت مسبقًا (v1.2). ضع `GOOGLE_CLIENT_ID` في كائن `CONFIG`، (الشعارات الثلاثة مضافة في `assets/logos/`).
 4. الكتالوج مرفوع مسبقًا إلى الـ Sheet (لا حاجة لخطوة «رفع الكتالوج الأولي»).
 5. (اختياري) شغّل `generateAllPdfs()` لإنشاء ملفات PDF لكل الإجراءات دفعة واحدة في Drive.
 
@@ -58,3 +62,13 @@ CHANGELOG.md
 
 ## ملاحظة على المصدر
 استُخرجت الإجراءات من ملف «ICTD-Policies-All-2026-11-30.pdf» (159 صفحة مصوّرة) بقراءة آلية (OCR) للبند 6 «الإجراءات» وبنود الأحكام ذات الطابع الإجرائي، ثم صيغت في القالب الموحد. حالة جميع الإجراءات «مقترح» وتحتاج مراجعة مالكيها قبل الاعتماد.
+
+## التحديث التلقائي (GitHub Actions)
+مع كل `push` إلى `main`:
+1. يُرفع الإصدار تلقائيًا (`1.3 → 1.4 … 1.9 → 2.0`) في `VERSION` وشارة `index.html` و`Code.gs`.
+2. تُضاف رسائل الـ commits كبند جديد في `CHANGELOG.md`، ويُنشأ وسم `vX.Y`.
+3. يُنشر `apps-script/` إلى Apps Script على **نفس الـ Deployment** (رابط `/exec` لا يتغير).
+4. يُنشأ GitHub Release مرفقًا به `ICTD-Procedures-vX.Y.zip`.
+
+الأسرار المطلوبة: `CLASPRC_JSON` · `SCRIPT_ID` · `DEPLOYMENT_ID`.
+لا تعدّل رقم الإصدار يدويًا؛ اكتب رسالة commit واضحة لأنها تصبح سطر السجل. لتخطي الإصدار أضف `[skip ci]` للرسالة.

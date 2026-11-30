@@ -3,7 +3,7 @@
  * Google Sheet «سجل الإجراءات - ICTD» + Google Drive folder «ICTD Procedures»
  * Version: see APP_VERSION
  */
-var APP_VERSION = '1.1';
+var APP_VERSION = '1.3';
 var CONFIG = {
   GOOGLE_CLIENT_ID: '',                // same OAuth Web client ID used in index.html
   ALLOWED_DOMAIN: 'sr.edu.sa',
@@ -12,7 +12,7 @@ var CONFIG = {
   ROOT_FOLDER: 'ICTD Procedures',
   SHEET_ID: '1W-MpIPo0-yIjiPG3cItoRuK-KUxAN2toXmiT6ElXqfQ',   // «سجل الإجراءات - ICTD»
   ROOT_ID: '1issOhYeySZwJl-ziVkzRYssdVb746a_Q',                // «ICTD Procedures» folder
-  ASSETS_BASE: ''                      // e.g. https://ictsru.github.io/Procedures/assets/logos/  (for PDF logos)
+  ASSETS_BASE: 'https://ictsru.github.io/PROC/assets/logos/'   // logos embedded in Drive PDFs
 };
 var SH = { PROC:'Procedures', STEPS:'Steps', POL:'Policies', HIST:'History', ACC:'AccessLog', USERS:'Users' };
 var PROC_COLS = ['Code','Title','TitleEn','PolicyCode','PolicyTitle','Section','Owner','Status','Version','Approvals','SLA','StepsCount','UpdatedBy','UpdatedAt','FolderUrl','PdfUrl','DataJSON'];

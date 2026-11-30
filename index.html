@@ -126,7 +126,7 @@ table.steps td:nth-child(2){width:28%;font-weight:600}
 /* ---------- footer ---------- */
 footer{padding:16px 24px;display:flex;align-items:center;gap:16px;flex-wrap:wrap;font-size:12.5px}
 footer>*{position:relative}
-footer .itoc img{height:42px;display:block}
+footer .itoc img{height:42px;display:block;background:#fff;border-radius:6px;padding:4px 10px}
 footer .itoc .logo-fb{color:#fff;border-color:rgba(255,255,255,.4)}
 footer .sp{flex:1}
 footer .support{border:1px solid rgba(255,255,255,.3);border-radius:6px;padding:6px 12px}
@@ -276,7 +276,7 @@ footer a{color:#fff}
 /* =====================================================================
    ICTD Procedures Platform — front-end
    ===================================================================== */
-const APP_VERSION = "1.2";
+const APP_VERSION = "1.3";
 const CONFIG = {
   API_URL: "https://script.google.com/a/macros/sr.edu.sa/s/AKfycbxf2S5CFuIE8vH3mk5gC8IZ-YlQLEFsQ3vT4DPkEvL2IpktWt6tFZzEJuhvaEMkYJQy/exec",  // Apps Script Web App (fixed)
   GOOGLE_CLIENT_ID: "",   // ← OAuth Web client ID (Google Identity Services)
@@ -337,7 +337,8 @@ const Local = {
 function parseJwt(t){const b=t.split(".")[1].replace(/-/g,"+").replace(/_/g,"/");return JSON.parse(decodeURIComponent(atob(b).split("").map(c=>"%"+("00"+c.charCodeAt(0).toString(16)).slice(-2)).join("")));}
 function initSignIn(){
   if(!CONFIG.GOOGLE_CLIENT_ID){ $("#demoBtn").classList.remove("hidden");
-    $("#demoBtn").onclick=()=>start({email:"demo@sr.edu.sa",name:"مستخدم تجريبي"},null); return; }
+    if(CONFIG.API_URL) $("#siErr").textContent="لم يُضبط معرّف Google (GOOGLE_CLIENT_ID) بعد — الاتصال بالخادم غير متاح، ويمكن التجربة محليًا.";
+    $("#demoBtn").onclick=()=>{CONFIG.API_URL="";start({email:"demo@sr.edu.sa",name:"مستخدم تجريبي"},null);}; return; }
   const go=()=>{ if(!window.google||!google.accounts){return setTimeout(go,200);}
     google.accounts.id.initialize({client_id:CONFIG.GOOGLE_CLIENT_ID,hd:CONFIG.ALLOWED_DOMAIN,auto_select:true,callback:r=>{
       const p=parseJwt(r.credential);

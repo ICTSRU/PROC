@@ -1,0 +1,76 @@
+# ICTD Procedures — auto version + deploy on every push to main
+# 1) bump version (x.9 → (x+1).0) in VERSION, index.html, Code.gs, CHANGELOG
+# 2) commit + tag vX.Y  (GitHub Pages republishes index.html automatically)
+# 3) clasp push + redeploy the SAME Web App deployment (the /exec URL never changes)
+# 4) GitHub Release with ICTD-Procedures-vX.Y.zip
+# Secrets: CLASPRC_JSON · SCRIPT_ID · DEPLOYMENT_ID
+name: Auto version & deploy
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['VERSION', 'CHANGELOG.md']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.actor != 'github-actions[bot]' && !contains(github.event.head_commit.message, '[skip ci]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+
+      - name: Collect change notes
+        id: notes
+        run: |
+          LAST=$(git describe --tags --abbrev=0 2>/dev/null || true)
+          if [ -n "$LAST" ]; then RANGE="$LAST..HEAD"; else RANGE="HEAD~1..HEAD"; fi
+          {
+            echo 'text<<EOF'
+            git log $RANGE --no-merges --pretty=%s 2>/dev/null || git log -1 --pretty=%s
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Bump version
+        id: ver
+        env: { NOTES: "${{ steps.notes.outputs.text }}" }
+        run: echo "v=$(node scripts/bump-version.js "$NOTES")" >> "$GITHUB_OUTPUT"
+
+      - name: Commit & tag
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add VERSION index.html apps-script/Code.gs CHANGELOG.md
+          git commit -m "chore(release): v${{ steps.ver.outputs.v }} [skip ci]"
+          git tag "v${{ steps.ver.outputs.v }}"
+          git push origin HEAD:main --follow-tags
+
+      - name: Deploy Apps Script (same /exec URL)
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          SCRIPT_ID: ${{ secrets.SCRIPT_ID }}
+          DEPLOYMENT_ID: ${{ secrets.DEPLOYMENT_ID }}
+        run: |
+          npm i -g @google/clasp@2.4.2
+          echo "$CLASPRC_JSON" > ~/.clasprc.json
+          cd apps-script
+          echo "{\"scriptId\":\"$SCRIPT_ID\",\"rootDir\":\".\"}" > .clasp.json
+          clasp push -f
+          clasp deploy -i "$DEPLOYMENT_ID" -d "v${{ steps.ver.outputs.v }}"
+
+      - name: Package & GitHub Release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          V=${{ steps.ver.outputs.v }}
+          D="ICTD-Procedures-v$V"
+          mkdir -p "dist/$D"
+          cp -r index.html assets apps-script data README.md CHANGELOG.md VERSION "dist/$D/"
+          rm -f "dist/$D/apps-script/.clasp.json"
+          (cd dist && zip -qr "$D.zip" "$D")
+          awk "/^## v$V /{f=1;next} /^## v/{f=0} f" CHANGELOG.md > notes.md
+          gh release create "v$V" "dist/$D.zip" --title "ICTD Procedures v$V" --notes-file notes.md
