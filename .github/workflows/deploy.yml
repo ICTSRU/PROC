@@ -48,7 +48,8 @@ jobs:
           git add VERSION index.html apps-script/Code.gs CHANGELOG.md
           git commit -m "chore(release): v${{ steps.ver.outputs.v }} [skip ci]"
           git tag "v${{ steps.ver.outputs.v }}"
-          git push origin HEAD:main --follow-tags
+          git push origin HEAD:main
+          git push origin "v${{ steps.ver.outputs.v }}"
 
       - name: Deploy Apps Script (same /exec URL)
         env:
