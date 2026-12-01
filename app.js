@@ -393,8 +393,21 @@ const PDF_CAIRO_CSS = "@font-face{font-family:'PdfCairo';font-weight:400;unicode
    AES-256-GCM in the browser; the PIN and the clear picture never leave the device.
    Signing is available inside the platform (Apps Script web app) only.
    ===================================================================== */
-const sapi = req => new Promise((res,rej)=>{ if(!IN_GAS) return rej(new Error("التوقيع متاح من داخل المنصة فقط"));
+const sapi1 = req => new Promise((res,rej)=>{ if(!IN_GAS) return rej(new Error("التوقيع متاح من داخل المنصة فقط"));
   google.script.run.withSuccessHandler(res).withFailureHandler(e=>rej(new Error(e&&e.message||String(e)))).apiSign(req); });
+const isNetErr = e => /NetworkError|HTTP 0|Failed to fetch|network/i.test(String(e&&e.message||e));
+const RETRY_OK = new Set(['sigs','sigReqs','sigRequest','verify','verifyHash','finalImages','sigShow']);   // آمنة لإعادة المحاولة
+async function sapi(req){
+  const tries = RETRY_OK.has(req&&req.action) ? 3 : 1;
+  for(let t=1;;t++){
+    try{ return await sapi1(req); }
+    catch(e){
+      if(t<tries && isNetErr(e)){ await new Promise(r=>setTimeout(r,1200*t)); continue; }
+      if(isNetErr(e)) throw new Error('انقطع الاتصال بخادم Google (HTTP 0). حدّث الصفحة (Ctrl+F5) وأعد المحاولة. إن تكرر: افتح المنصة في نافذة لا يُسجَّل فيها إلا حساب الجامعة @sr.edu.sa (مثل نافذة التصفح المتخفّي)، فوجود أكثر من حساب Google في المتصفح سبب شائع لهذا الخطأ.');
+      throw e;
+    }
+  }
+}
 const ME = () => String(state.user&&state.user.email||"").toLowerCase();
 const ITER = 310000, te = new TextEncoder(), td = new TextDecoder();
 function toB64(buf){ const u=new Uint8Array(buf); let s=''; for(let i=0;i<u.length;i+=0x8000) s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000)); return btoa(s); }
@@ -453,12 +466,12 @@ function openReq(i){
   SIG.reqRow=all?'all':i;
   $('#rqInfo').innerHTML=`<b class="code">${esc(state.cur.code)}</b> — ${esc(state.cur.title)} · الإصدار ${esc(state.cur.version)}
     <div class="rqlist">${targets.map(o=>{const r=(SIG.reqs||{})[o.k];return `<div>✉ <b>${esc(o.a.role)}</b> — ${esc(o.a.name||'')} <span dir="ltr" class="mono">${esc(o.a.email)}</span>${r?` <small class="muted">(آخر طلب ${esc(fmtReq(r.at))})</small>`:''}</div>`;}).join('')}</div>`;
-  $('#rqNote').value=''; $('#rqMsg').textContent=''; $('#rqGo').disabled=false; dlgReq.showModal();
+  SIG.reqNonce=Date.now().toString(36)+Math.random().toString(36).slice(2,10); $('#rqNote').value=''; $('#rqMsg').textContent=''; $('#rqGo').disabled=false; dlgReq.showModal();
 }
 async function sendReq(){
   const b=$('#rqGo'); b.disabled=true; $('#rqMsg').textContent='جارٍ الإرسال…';
   try{
-    const req={action:'sigRequest', code:state.cur.code, note:$('#rqNote').value.trim()};
+    const req={action:'sigRequest', code:state.cur.code, note:$('#rqNote').value.trim(), nonce:SIG.reqNonce};
     if(SIG.reqRow==='all') req.all=true; else req.row=SIG.reqRow;
     const r=await sapi(req); if(!r.ok) throw new Error(r.error);
     SIG.reqs=r.reqs||SIG.reqs; dlgReq.close(); renderDoc(); applySignLock();

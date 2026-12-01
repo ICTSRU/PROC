@@ -717,16 +717,19 @@ function lastRequests_(code) {
 
 function sigRequest_(email, p) {
   const code = String(p.code || '').trim(), note = clean_(p.note, 500);
-  const g = getSop(code); if (!g.ok) throw new Error(g.error);
-  const d = g.data;
-  if (g.final) throw new Error('هذا الإصدار نهائي وموقّع — لا حاجة لطلب توقيع');
+  const cache = CacheService.getScriptCache();
+  const nk = p.nonce ? 'rqn|' + clean_(p.nonce, 40) : '';
+  if (nk) { const prev = cache.get(nk); if (prev) return JSON.parse(prev); }   // إعادة المحاولة بعد انقطاع الاتصال لا تكرر البريد
+  const sh = ss_().getSheetByName(SH.PROC), rowN = findRow(sh, code);
+  if (!rowN) throw new Error('الإجراء غير موجود في السجل');
+  const d = readJsonRow_(sh, rowN);                     // قراءة خفيفة دون صور التوقيع
+  if (isFinal_(code, String(d.version))) throw new Error('هذا الإصدار نهائي وموقّع — لا حاجة لطلب توقيع');
   const signers = d.signers || [];
   const isSigner = signers.some(function (a) { return a && norm_(a.email) === norm_(email); });
   const role = roleOf_(norm_(email));
   if (!(role === 'admin' || role === 'editor' || isSigner)) throw new Error('إرسال طلبات التوقيع متاح للمحرّرين والمشرفين وموقّعي الإجراء فقط');
   const rows = p.all ? signers.map(function (a, i) { return i; }) : [Number(p.row)];
   const sent = [], skipped = [];
-  const cache = CacheService.getScriptCache();
   rows.forEach(function (i) {
     const a = signers[i];
     if (!a) return;
@@ -742,7 +745,9 @@ function sigRequest_(email, p) {
     sent.push(to);
   });
   if (!sent.length && skipped.length) return { ok: false, error: skipped.map(function (x) { return x.why; }).join(' · '), skipped: skipped };
-  return { ok: true, sent: sent, skipped: skipped, reqs: lastRequests_(code), quota: MailApp.getRemainingDailyQuota() };
+  const out = { ok: true, sent: sent, skipped: skipped, reqs: lastRequests_(code) };
+  if (nk) cache.put(nk, JSON.stringify(out), 600);
+  return out;
 }
 
 function sendSignRequest_(d, i, fromEmail, note, auto) {
