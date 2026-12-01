@@ -3,7 +3,7 @@
  * Google Sheet «سجل الإجراءات - ICTD» + Google Drive folder «ICTD Procedures»
  * Version: see APP_VERSION
  */
-var APP_VERSION = '2.2';
+var APP_VERSION = '2.3';
 var CONFIG = {
   GOOGLE_CLIENT_ID: '',                // same OAuth Web client ID used in index.html
   ALLOWED_DOMAIN: 'sr.edu.sa',
