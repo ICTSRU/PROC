@@ -12,7 +12,9 @@
 
 ## محتويات الحزمة
 ```
-index.html                 الواجهة (الكتالوج الأولي مضمَّن)
+index.html                 هيكل الصفحة والأنماط
+app.js                     منطق الصفحة — يُحمَّل من GitHub Pages في صفحة GitHub وفي تطبيق Apps Script (نمط منصة SOP)
+seed.js                    الكتالوج الأولي للوضع التجريبي فقط
 assets/logos/              logo-sru.png · logo-ictd.png · logo-itoc.png (الشعارات الرسمية)
 apps-script/Code.gs        الواجهة الخلفية
 apps-script/appsscript.json

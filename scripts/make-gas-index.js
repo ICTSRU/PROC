@@ -6,10 +6,10 @@ const fs = require('fs'), path = require('path');
 const root = path.resolve(__dirname, '..');
 const BASE = 'https://ictsru.github.io/PROC/assets/logos/';
 let h = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const PAGES = 'https://ictsru.github.io/PROC/';
 h = h.split('src="assets/logos/').join('src="' + BASE)
-     .replace('<script src="https://accounts.google.com/gsi/client" async defer></script>', '');
-// the catalogue is fetched by the server (applyCatalog) — keep the Apps Script page light
-const a = h.indexOf('const SEED = '), b = h.indexOf(';\n', a);
-if (a > -1 && b > a) h = h.slice(0, a) + 'const SEED = null' + h.slice(b);
+     .replace('<script src="https://accounts.google.com/gsi/client" async defer></script>', '')
+     .replace('<script src="seed.js"></script>\n', '')                       // the server fetches the catalogue itself
+     .replace(/<script src="app\.js\?v=([^"]*)"><\/script>/, '<script src="' + PAGES + 'app.js?v=$1"></script>');   // page logic from GitHub Pages (SOP pattern)
 fs.writeFileSync(path.join(root, 'apps-script', 'Index.html'), h);
 console.log('apps-script/Index.html built (' + h.length + ' bytes)');

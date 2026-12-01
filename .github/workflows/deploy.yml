@@ -45,7 +45,7 @@ jobs:
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add VERSION index.html apps-script/Code.gs CHANGELOG.md
+          git add VERSION index.html app.js apps-script/Code.gs CHANGELOG.md
           git commit -m "chore(release): v${{ steps.ver.outputs.v }} [skip ci]"
           git tag "v${{ steps.ver.outputs.v }}"
           git push origin HEAD:main
@@ -71,7 +71,7 @@ jobs:
           V=${{ steps.ver.outputs.v }}
           D="ICTD-Procedures-v$V"
           mkdir -p "dist/$D"
-          cp -r index.html assets apps-script data README.md CHANGELOG.md VERSION "dist/$D/"
+          cp -r index.html app.js seed.js assets apps-script data README.md CHANGELOG.md VERSION "dist/$D/"
           rm -f "dist/$D/apps-script/.clasp.json"
           (cd dist && zip -qr "$D.zip" "$D")
           awk "/^## v$V /{f=1;next} /^## v/{f=0} f" CHANGELOG.md > notes.md

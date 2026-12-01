@@ -22,12 +22,16 @@ function bump(v) {
 const oldV = fs.readFileSync(f('VERSION'), 'utf8').trim();
 const newV = bump(oldV);
 
-// index.html
+// app.js (page logic) + index.html (cache-busting ?v= and the version on the sign-in card)
+const appf = f('app.js');
+let app = fs.readFileSync(appf, 'utf8');
+const reApp = /const APP_VERSION = "[^"]*";/;
+if (!reApp.test(app)) throw new Error('APP_VERSION not found in app.js');
+fs.writeFileSync(appf, app.replace(reApp, `const APP_VERSION = "${newV}";`));
 const idx = f('index.html');
 let html = fs.readFileSync(idx, 'utf8');
-const reHtml = /const APP_VERSION = "[^"]*";/;
-if (!reHtml.test(html)) throw new Error('APP_VERSION not found in index.html');
-fs.writeFileSync(idx, html.replace(reHtml, `const APP_VERSION = "${newV}";`));
+html = html.replace(/app\.js\?v=[^"]*"/g, `app.js?v=${newV}"`).replace(/ITOC · <span class="en">v[^<]*<\/span>/, `ITOC · <span class="en">v${newV}</span>`);
+fs.writeFileSync(idx, html);
 
 // apps-script/Code.gs
 const gs = f('apps-script/Code.gs');
