@@ -69,6 +69,23 @@ table.grid{width:100%;border-collapse:collapse;background:#fff}
 table.grid th{background:var(--p);color:#fff;font-weight:700;text-align:right;padding:9px 10px;font-size:13px;position:sticky;top:0}
 table.grid td{border-bottom:1px solid var(--bd);padding:8px 10px;vertical-align:top}
 table.grid tr:hover td{background:#faf8fd}
+.uhead{display:flex;gap:12px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;margin-bottom:12px}
+.uhead h2{margin:0;color:var(--p);font-size:20px}
+.ufilters input{min-width:260px}
+.ufilters input,.ufilters select{padding:7px 9px;border:1px solid var(--bd);border-radius:6px;font:inherit}
+.rpill{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:700}
+.r-admin{background:#efe5fb;color:#501e8c}.r-editor{background:#e3ecff;color:#1e3c8c}.r-signer{background:#e5f6ee;color:#14663e}.r-viewer{background:#f0f0f3;color:#555}
+.st-active{color:#14663e;font-weight:700}.st-disabled{color:#b3261e;font-weight:700}
+tr.off td{opacity:.6}
+.ugrid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:16px}
+@media(max-width:900px){.ugrid{grid-template-columns:1fr}}
+.ugrid h3{margin:0 0 8px;color:var(--p);font-size:15px}
+.uunreg{display:flex;justify-content:space-between;gap:8px;align-items:center;border-bottom:1px solid var(--bd);padding:6px 0;font-size:13px}
+.ualert{background:#fff8e1;border:1px solid #f0dc9c;border-radius:8px;padding:9px 12px;margin-bottom:10px;font-size:13px}
+.uscope{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 12px;max-height:220px;overflow:auto;border:1px solid var(--bd);border-radius:6px;padding:8px;font-size:12.5px}
+.uscope label{display:flex;gap:6px;align-items:flex-start}
+table.perm td:not(:first-child),table.perm th:not(:first-child){text-align:center}
+.ulock{font-size:11px;color:var(--mu)}
 .code{font-family:Consolas,monospace;direction:ltr;unicode-bidi:isolate;color:var(--p);font-weight:700;white-space:nowrap}
 .muted{color:var(--mu);font-size:12.5px}
 .chip{display:inline-block;border-radius:999px;padding:1px 9px;font-size:11.5px;font-weight:700;background:var(--pl);color:var(--p);white-space:nowrap}
@@ -294,6 +311,7 @@ dialog::backdrop{background:rgba(36,20,54,.45)}
  <button data-v="editor">محرر الإجراء</button>
  <button data-v="policies">التغطية حسب السياسة</button>
  <button data-v="history" data-admin>سجل التعديلات</button>
+ <button data-v="users" data-admin>المستخدمون والصلاحيات</button>
  <button data-v="settings" data-admin>الإعدادات</button>
  <button id="navSigs" class="hidden" style="margin-inline-start:auto">✍ توقيعاتي</button>
 </nav>
@@ -334,6 +352,35 @@ dialog::backdrop{background:rgba(36,20,54,.45)}
  <section id="v-history" class="view hidden">
   <div class="toolbar"><button class="btn sec" id="bHist">تحديث</button></div>
   <div class="tablewrap"><table class="grid" id="histTbl"><thead><tr><th>التاريخ</th><th>المستخدم</th><th>الإجراء</th><th>الرمز</th><th>الإصدار</th><th>ملف Drive</th></tr></thead><tbody></tbody></table></div>
+ </section>
+
+ <!-- ===== Users & permissions ===== -->
+ <section id="v-users" class="view hidden">
+  <div class="uhead"><div><h2>لوحة التحكم في صلاحيات المستخدمين</h2><span class="muted">User &amp; Permission Management — للمشرفين فقط</span></div>
+   <div class="toolbar"><button class="btn" id="uAdd">➕ إضافة مستخدم</button><button class="btn sec" id="uBulkBtn">إضافة مجموعة</button><button class="btn sec" id="uCsv">تصدير CSV</button><button class="btn ghost" id="uRefresh">تحديث</button></div></div>
+  <div class="kpis" id="uKpis"></div>
+  <div id="uAlerts"></div>
+  <div class="toolbar ufilters">
+   <input id="uQ" placeholder="بحث بالبريد أو الاسم أو المسمى…">
+   <select id="uFRole"><option value="">كل الأدوار</option><option value="admin">مشرف</option><option value="editor">محرّر</option><option value="signer">موقّع</option><option value="viewer">قارئ</option></select>
+   <select id="uFStatus"><option value="">كل الحالات</option><option value="active">نشط</option><option value="disabled">موقوف</option></select>
+   <span class="muted" id="uCount"></span>
+  </div>
+  <div class="tablewrap"><table class="grid" id="uTbl"><thead><tr><th>المستخدم</th><th>الدور</th><th>نطاق التعديل</th><th>الحالة</th><th>آخر دخول</th><th>التوقيع</th><th></th></tr></thead><tbody></tbody></table></div>
+  <div class="ugrid">
+   <div class="card"><h3>زوار غير مسجّلين <small class="muted">دخلوا المنصة بدور «قارئ» افتراضيًا</small></h3><div id="uUnreg" class="muted">—</div></div>
+   <div class="card"><h3>مصفوفة الصلاحيات</h3>
+    <table class="t perm"><thead><tr><th>الصلاحية</th><th>مشرف</th><th>محرّر</th><th>موقّع</th><th>قارئ</th></tr></thead><tbody>
+     <tr><td>عرض الإجراءات والسياسات</td><td>✔</td><td>✔</td><td>✔</td><td>✔</td></tr>
+     <tr><td>التوقيع على خانته في الإجراء</td><td>✔</td><td>✔</td><td>✔</td><td>✔</td></tr>
+     <tr><td>إنشاء الإجراءات وتعديلها (ضمن النطاق)</td><td>✔</td><td>✔</td><td>—</td><td>—</td></tr>
+     <tr><td>إرسال طلبات التوقيع</td><td>✔</td><td>✔</td><td>خانات إجراءاته</td><td>خانات إجراءاته</td></tr>
+     <tr><td>إصدار جديد بعد التوقيع</td><td>✔</td><td>✔</td><td>—</td><td>—</td></tr>
+     <tr><td>حذف الإجراءات وسجل التعديلات والإعدادات</td><td>✔</td><td>—</td><td>—</td><td>—</td></tr>
+     <tr><td>إدارة المستخدمين وطريقة عرض التوقيع</td><td>✔</td><td>—</td><td>—</td><td>—</td></tr>
+    </tbody></table>
+    <p class="muted" style="font-size:12px">«موقوف»: يُمنع من الدخول كليًا. نطاق التعديل الفارغ = جميع السياسات. كل تغيير يُسجَّل في «سجل التعديلات».</p></div>
+  </div>
  </section>
 
  <!-- ===== Settings ===== -->

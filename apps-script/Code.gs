@@ -31,8 +31,9 @@ function setup() {
   ensureSheet_(ss, SH.POL, ['Code','Title','TitleEn','Version','FolderUrl']);
   ensureSheet_(ss, SH.HIST, ['At','User','Action','Code','Version','PdfUrl']);
   ensureSheet_(ss, SH.ACC, ['Email','Name','Date','Time','Platform']);
-  var u = ensureSheet_(ss, SH.USERS, ['Email','Role','Name']);
-  if (u.getLastRow() < 2) CONFIG.ADMINS.forEach(function (e) { u.appendRow([e, 'admin', '']); });
+  var u = ensureSheet_(ss, SH.USERS, USER_COLS);
+  if (u.getLastRow() < 2) CONFIG.ADMINS.forEach(function (e) { u.appendRow([e, 'admin', '', '', 'active', '', 'مشرف أساسي', 'setup', '', '', '']); });
+  usersSheet_();
   var def = ss.getSheetByName('Sheet1') || ss.getSheetByName('ورقة1'); if (def && ss.getSheets().length > 1) ss.deleteSheet(def);
   var root = props.getProperty('ROOT_ID') ? DriveApp.getFolderById(props.getProperty('ROOT_ID')) : DriveApp.createFolder(CONFIG.ROOT_FOLDER);
   props.setProperty('ROOT_ID', root.getId());
@@ -80,9 +81,9 @@ function sessionUser_() {
   var email = String(Session.getActiveUser().getEmail() || '').toLowerCase();
   if (!email) throw new Error('تعذّر التعرف على الحساب — سجّل الدخول بحساب الجامعة @' + CONFIG.ALLOWED_DOMAIN);
   if (!email.endsWith('@' + CONFIG.ALLOWED_DOMAIN)) throw new Error('يُسمح فقط بحسابات @' + CONFIG.ALLOWED_DOMAIN);
-  var name = email.split('@')[0];
-  try { var v = ss_().getSheetByName(SH.USERS).getDataRange().getValues(); for (var i = 1; i < v.length; i++) if (String(v[i][0]).toLowerCase() === email && v[i][2]) name = v[i][2]; } catch (e) { }
-  return { email: email, name: name, role: roleOf_(email) };
+  assertActive_(email);
+  var rec = userRec_(email);
+  return { email: email, name: rec.name || email.split('@')[0], role: rec.role, scope: rec.scope || [] };
 }
 function doPost(e) {
   var out;
@@ -99,7 +100,15 @@ function route_(req, user) {
   if (a === 'list') return { policies: readPolicies_(), procedures: readProcs_() };
   if (a === 'history') return readHistory_();
   if (a === 'get') { var g = getSop(String(req.code || '')); if (!g.ok) throw new Error(g.error); return g; }
-  if (a === 'save') { need_(user, 'editor'); return { proc: saveProc_(req.proc, req.originalCode, user) }; }
+  if (a === 'save') {
+    need_(user, 'editor'); checkScope_(user, req.proc && req.proc.policy);
+    if (req.originalCode) { try { var o = getSop(String(req.originalCode)); if (o.ok) checkScope_(user, o.data.policy); } catch (e) { if (/صلاحيتك/.test(e.message)) throw e; } }
+    return { proc: saveProc_(req.proc, req.originalCode, user) };
+  }
+  if (a === 'users')      { need_(user, 'admin'); return usersList_(); }
+  if (a === 'userSave')   { need_(user, 'admin'); return userSave_(req, user); }
+  if (a === 'userDelete') { need_(user, 'admin'); return userDelete_(req, user); }
+  if (a === 'userBulk')   { need_(user, 'admin'); return userBulk_(req, user); }
   if (a === 'delete') { need_(user, 'admin'); return deleteProc_(req.code, user); }
   if (a === 'applyCatalog') {
     need_(user, 'admin');
@@ -122,18 +131,21 @@ function auth_(token) {
   var email = String(t.email || '').toLowerCase();
   if (t.email_verified !== 'true' && t.email_verified !== true) throw new Error('البريد غير موثّق');
   if (!email.endsWith('@' + CONFIG.ALLOWED_DOMAIN)) throw new Error('يُسمح فقط بحسابات @' + CONFIG.ALLOWED_DOMAIN);
-  var user = { email: email, name: t.name || email, role: roleOf_(email) };
+  assertActive_(email);
+  var rec = userRec_(email);
+  var user = { email: email, name: rec.name || t.name || email, role: rec.role, scope: rec.scope || [] };
   cache.put(key, JSON.stringify(user), 300);
   return user;
 }
 function roleOf_(email) {
-  if (CONFIG.ADMINS.map(function (x) { return x.toLowerCase(); }).indexOf(email) >= 0) return 'admin';
-  var v = ss_().getSheetByName(SH.USERS).getDataRange().getValues();
-  for (var i = 1; i < v.length; i++) if (String(v[i][0]).toLowerCase() === email) return String(v[i][1] || 'viewer');
-  return 'viewer';
+  var r = userRec_(email);
+  return r.status === 'disabled' ? 'disabled' : r.role;
+}
+function assertActive_(email) {
+  if (userRec_(email).status === 'disabled') throw new Error('تم إيقاف صلاحية دخولك إلى منصة الإجراءات — راجع مركز عمليات تقنية المعلومات itoc@sr.edu.sa');
 }
 function need_(user, role) {
-  var rank = { viewer: 0, editor: 1, admin: 2 };
+  var rank = { disabled: -1, viewer: 0, signer: 0, editor: 1, admin: 2 };
   if ((rank[user.role] || 0) < rank[role]) throw new Error('لا تملك صلاحية تنفيذ هذا الإجراء');
 }
 function logAccess_(user) {

@@ -89,11 +89,11 @@ function initSignIn(){
 async function start(user,token){
   state.user=user;state.token=token;
   try{
-    const me=await API.call("whoami");state.role=me.role||"viewer";
+    const me=await API.call("whoami");state.role=me.role||"viewer";state.scope=me.scope||[];
     if(!user){user={email:me.email,name:me.name||me.email};state.user=user;}
     $("#signin").classList.add("hidden");
     $("#uName").textContent=user.name+" · "+user.email;
-    $("#uRole").textContent={admin:"مسؤول",editor:"محرر",viewer:"اطلاع"}[state.role]||state.role;
+    $("#uRole").textContent={admin:"مشرف",editor:"محرّر",signer:"موقّع",viewer:"قارئ"}[state.role]||state.role;
     if(!API.remote&&!IN_GAS){$("#modebar").textContent="الوضع التجريبي المحلي: التعديلات تُحفظ في هذا المتصفح فقط. لربط Google Sheet وDrive أدخل رابط Apps Script في CONFIG.API_URL.";$("#modebar").classList.remove("hidden");}
     applyRole(); await reload(); route("catalog"); deepLink();
   }catch(e){$("#siErr").textContent=e.message;$("#signin").classList.remove("hidden");}
@@ -108,6 +108,7 @@ function applyRole(){
   $$("[data-edit]").forEach(el=>el.classList.toggle("hidden",!canEdit));
 }
 const canEdit=()=>state.role==="admin"||state.role==="editor";
+const inScope=p=>state.role==="admin"||!(state.scope&&state.scope.length)||state.scope.includes(String(p&&p.policy||""));
 
 /* ---------- data ---------- */
 async function reload(){
@@ -121,7 +122,7 @@ function sortProc(a,b){return polIndex(a.policy)-polIndex(b.policy)||a.code.loca
 /* ---------- routing ---------- */
 function route(v){$$(".view").forEach(s=>s.classList.add("hidden"));$("#v-"+v).classList.remove("hidden");
   $$(".nav button").forEach(b=>b.classList.toggle("on",b.dataset.v===v));
-  if(v==="history")loadHistory(); if(v==="editor"&&!state.cur)renderEditor(); if(v==="settings")$("#setInfo").textContent=API.remote?"متصل بالخادم: "+CONFIG.API_URL:"غير متصل بخادم (وضع محلي).";}
+  if(v==="history")loadHistory(); if(v==="users")loadUsers(); if(v==="editor"&&!state.cur)renderEditor(); if(v==="settings")$("#setInfo").textContent=API.remote?"متصل بالخادم: "+CONFIG.API_URL:"غير متصل بخادم (وضع محلي).";}
 $$(".nav button[data-v]").forEach(b=>b.onclick=()=>route(b.dataset.v));
 
 /* ---------- catalog ---------- */
@@ -215,7 +216,7 @@ async function openProc(code){const p=state.procs.find(x=>x.code===code);if(!p)r
 $("#bNew").onclick=()=>{SIG.final=null;const p=blankProc();p.code=nextCode(p.policy);state.cur=p;state.curOrig=null;renderEditor();route("editor");};
 
 /* ---------- editor (form on the right, document on the left) ---------- */
-function edRO(){ return !canEdit()||sigLocked(); }
+function edRO(){ return !canEdit()||sigLocked()||(!!state.curOrig&&!inScope(state.curOrig)); }
 function renderEditor(){
   const p=state.cur;
   if(!p){$("#panel").innerHTML='<div class="empty">لا يوجد إجراء مفتوح.</div>';$("#doc").innerHTML='<div class="empty">اختر إجراءً من السجل أو أنشئ إجراءً جديدًا.</div>';applySignLock();return;}
@@ -371,6 +372,108 @@ function renderDoc(){ if(state.cur) $("#doc").innerHTML=docHtmlFor(state.cur); a
 async function loadHistory(){try{const h=await API.call("history");
   $("#histTbl tbody").innerHTML=h.map(x=>`<tr><td class="en">${esc(String(x.at).replace("T"," ").slice(0,16))}</td><td class="en">${esc(x.user)}</td><td>${esc(x.action)}</td><td><span class="code">${esc(x.code)}</span></td><td class="en">${x.version?"v"+esc(x.version):""}</td><td>${x.pdfUrl?`<a href="${esc(x.pdfUrl)}" target="_blank" rel="noopener">PDF</a>`:""}</td></tr>`).join("")||'<tr><td colspan="6" class="empty">لا توجد سجلات</td></tr>';}catch(e){toast(e.message);}}
 $("#bHist").onclick=loadHistory;
+
+/* ---------- users & permissions (v2.4) ---------- */
+const ROLE_AR={admin:"مشرف",editor:"محرّر",signer:"موقّع",viewer:"قارئ"};
+const U={data:null,edit:null};
+async function loadUsers(){
+  if(!API.remote){ $("#uTbl tbody").innerHTML='<tr><td colspan="7" class="muted">إدارة المستخدمين متاحة من داخل المنصة المتصلة بالخادم فقط.</td></tr>'; return; }
+  $("#uTbl tbody").innerHTML='<tr><td colspan="7" class="muted">جارٍ التحميل…</td></tr>';
+  try{ U.data=await API.call("users"); renderUsers(); }catch(e){ toast(e.message,6000); $("#uTbl tbody").innerHTML=`<tr><td colspan="7" class="req">${esc(e.message)}</td></tr>`; }
+}
+function renderUsers(){
+  const d=U.data; if(!d) return; const st=d.stats;
+  $("#uKpis").innerHTML=[["إجمالي المستخدمين",st.total],["مشرفون",st.admin],["محرّرون",st.editor],["موقّعون",st.signer],["قرّاء",st.viewer],["موقوفون",st.disabled],["نشطون آخر 30 يومًا",st.active30],["زوار غير مسجّلين",st.unregistered]]
+    .map(([a,b])=>`<div class="kpi"><b>${b}</b><span>${a}</span></div>`).join("");
+  const al=[];
+  if(st.noSig) al.push(`⚠ ${st.noSig} مستخدم لديهم توقيعات معلّقة ولم يسجّلوا توقيعًا مشفّرًا بعد.`);
+  if((d.missingSigners||[]).length) al.push(`⚠ موقّعون في الإجراءات غير مسجّلين في المستخدمين: <span dir="ltr" class="mono">${d.missingSigners.map(esc).join(", ")}</span> <button class="btn sm" id="uAddMissing">إضافتهم بدور «موقّع»</button>`);
+  $("#uAlerts").innerHTML=al.map(x=>`<div class="ualert">${x}</div>`).join("");
+  const q=$("#uQ").value.trim().toLowerCase(), fr=$("#uFRole").value, fs=$("#uFStatus").value;
+  const list=d.users.filter(u=>(!fr||u.role===fr)&&(!fs||u.status===fs)&&(!q||[u.email,u.name,u.title].join(" ").toLowerCase().includes(q)));
+  $("#uCount").textContent=list.length+" من "+d.users.length;
+  const pol=c=>{const p=d.policies.find(x=>x.code===c);return p?p.title:c;};
+  $("#uTbl tbody").innerHTML=list.map(u=>`<tr class="${u.status==="disabled"?"off":""}">
+    <td><b>${esc(u.name||"—")}</b>${u.title?`<div class="muted" style="font-size:12px">${esc(u.title)}</div>`:""}<div dir="ltr" class="mono" style="font-size:12px">${esc(u.email)}</div>${u.boot?'<span class="ulock">🔒 مشرف أساسي</span>':""}</td>
+    <td><span class="rpill r-${u.role}">${ROLE_AR[u.role]||u.role}</span></td>
+    <td style="font-size:12px">${u.role==="editor"?(u.scope&&u.scope.length?u.scope.map(c=>`<div title="${esc(pol(c))}"><span class="code">${esc(c)}</span></div>`).join(""):"جميع السياسات"):u.role==="admin"?"الكل":"—"}</td>
+    <td class="st-${u.status}">${u.status==="disabled"?"⛔ موقوف":"● نشط"}</td>
+    <td style="font-size:12px"><span dir="ltr">${esc(u.lastLogin||"لم يدخل بعد")}</span>${u.logins?`<div class="muted">${u.logins} دخول</div>`:""}</td>
+    <td style="font-size:12px">${u.sigs?"✔ مسجّل":"—"}${u.pending?`<div class="muted">${u.pending} بانتظار توقيعه</div>`:""}</td>
+    <td style="white-space:nowrap">${u.boot?"":`<button class="btn sm sec" data-uedit="${esc(u.email)}">تعديل</button> <button class="btn sm ghost" data-utoggle="${esc(u.email)}">${u.status==="disabled"?"تفعيل":"إيقاف"}</button> <button class="btn sm danger" data-udel="${esc(u.email)}">حذف</button>`}</td></tr>`).join("")||'<tr><td colspan="7" class="muted">لا يوجد مستخدمون مطابقون</td></tr>';
+  $("#uUnreg").innerHTML=d.unregistered.length?d.unregistered.slice(0,30).map(x=>`<div class="uunreg"><span><b>${esc(x.name||"")}</b> <span dir="ltr" class="mono">${esc(x.email)}</span><br><span class="muted">${x.logins} دخول · آخرها <span dir="ltr">${esc(x.lastLogin)}</span>${x.pending?` · ${x.pending} بانتظار توقيعه`:""}</span></span><button class="btn sm" data-uadd="${esc(x.email)}" data-uname="${esc(x.name||"")}">إضافة</button></div>`).join(""):'<span class="muted">لا يوجد — كل من دخل المنصة مسجّل.</span>';
+  const m=$("#uAddMissing"); if(m) m.onclick=()=>bulkAdd(d.missingSigners.join("\n"),"signer");
+}
+function userDlg(u){
+  const d=U.data; U.edit=u&&u.email?u.email:null; u=u||{role:"viewer",status:"active",scope:[]};
+  $("#udTitle").textContent=U.edit?"تعديل صلاحيات المستخدم":"إضافة مستخدم";
+  $("#udEmail").value=u.email||""; $("#udName").value=u.name||""; $("#udTitle2").value=u.title||""; $("#udRole").value=u.role||"viewer";
+  $("#udStatus").value=u.status||"active"; $("#udNotes").value=u.notes||""; $("#udMsg").textContent="";
+  $("#udScope").innerHTML=d.policies.map(p=>`<label><input type="checkbox" value="${esc(p.code)}" ${(u.scope||[]).includes(p.code)?"checked":""}><span><span class="code">${esc(p.code)}</span> ${esc(p.title)}</span></label>`).join("");
+  $("#udMeta").textContent=U.edit&&u.addedBy?`أضافه ${u.addedBy} في ${u.addedAt||"—"}${u.updatedBy?` · آخر تعديل ${u.updatedBy} في ${u.updatedAt}`:""}`:"";
+  scopeVis(); dlgUser.showModal();
+}
+function scopeVis(){ $("#udScopeWrap").style.display=$("#udRole").value==="editor"?"":"none"; }
+async function userSaveUI(){
+  const role=$("#udRole").value;
+  const user={email:$("#udEmail").value.trim().toLowerCase(),name:$("#udName").value.trim(),title:$("#udTitle2").value.trim(),role,status:$("#udStatus").value,notes:$("#udNotes").value.trim(),
+    scope:role==="editor"?[...$$("#udScope input:checked")].map(i=>i.value):[]};
+  $("#udGo").disabled=true; $("#udMsg").textContent="جارٍ الحفظ…";
+  try{ const r=await API.call("userSave",{user,originalEmail:U.edit}); dlgUser.close(); toast(r.created?"تمت إضافة المستخدم ✔":"تم تحديث الصلاحيات ✔"); await loadUsers(); }
+  catch(e){ $("#udMsg").textContent=e.message; } finally{ $("#udGo").disabled=false; }
+}
+async function bulkAdd(emails,role){
+  $("#ubEmails").value=emails||""; $("#ubRole").value=role||"viewer"; $("#ubMsg").textContent=""; dlgBulk.showModal();
+}
+async function bulkGo(){
+  $("#ubGo").disabled=true; $("#ubMsg").textContent="جارٍ الإضافة…";
+  try{ const r=await API.call("userBulk",{emails:$("#ubEmails").value,role:$("#ubRole").value}); dlgBulk.close();
+    toast(`أُضيف ${r.added.length} مستخدم`+(r.skipped.length?` — تُخطّي: ${r.skipped.join("، ")}`:""),7000); await loadUsers(); }
+  catch(e){ $("#ubMsg").textContent=e.message; } finally{ $("#ubGo").disabled=false; }
+}
+function usersCsv(){
+  const d=U.data; if(!d) return;
+  const rows=[["Email","Name","Title","Role","Status","Scope","Logins","LastLogin","SignatureRegistered","PendingSignatures"]].concat(
+    d.users.map(u=>[u.email,u.name,u.title,ROLE_AR[u.role],u.status==="disabled"?"موقوف":"نشط",(u.scope||[]).join(" "),u.logins,u.lastLogin,u.sigs?"نعم":"لا",u.pending]));
+  const csv="\ufeff"+rows.map(r=>r.map(v=>`"${String(v==null?"":v).replace(/"/g,'""')}"`).join(",")).join("\r\n");
+  const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
+  a.download=`ICTD-Procedures-Users_v${APP_VERSION}_${today()}.csv`; a.click();
+}
+document.body.insertAdjacentHTML("beforeend",`
+<dialog id="dlgUser"><div class="dlg-h"><span class="grow" id="udTitle">إضافة مستخدم</span><button class="btn sm" onclick="dlgUser.close()">إغلاق</button></div>
+ <div class="dlg-b">
+  <label class="f">البريد الجامعي<input id="udEmail" dir="ltr" placeholder="name@sr.edu.sa"></label>
+  <label class="f">الاسم<input id="udName"></label>
+  <label class="f">المسمى الوظيفي<input id="udTitle2"></label>
+  <label class="f">الدور<select id="udRole"><option value="viewer">قارئ — عرض فقط</option><option value="signer">موقّع — عرض وتوقيع</option><option value="editor">محرّر — إنشاء وتعديل الإجراءات</option><option value="admin">مشرف — كل الصلاحيات</option></select></label>
+  <div id="udScopeWrap"><div class="f" style="font-weight:700;margin-bottom:4px">نطاق التعديل <span class="muted" style="font-weight:400">(اترك الكل غير محدد = جميع السياسات)</span></div><div class="uscope" id="udScope"></div></div>
+  <label class="f">الحالة<select id="udStatus"><option value="active">نشط</option><option value="disabled">موقوف — يُمنع من الدخول</option></select></label>
+  <label class="f">ملاحظات<textarea id="udNotes" rows="2" maxlength="500"></textarea></label>
+  <div class="muted" id="udMeta" style="font-size:12px"></div>
+  <div><button class="btn" id="udGo">حفظ</button> <span id="udMsg" class="req"></span></div>
+ </div></dialog>
+<dialog id="dlgBulk"><div class="dlg-h"><span class="grow">إضافة مجموعة مستخدمين</span><button class="btn sm" onclick="dlgBulk.close()">إغلاق</button></div>
+ <div class="dlg-b">
+  <label class="f">عناوين البريد (سطر أو فاصلة بين كل عنوان)<textarea id="ubEmails" rows="6" dir="ltr" placeholder="a.user@sr.edu.sa&#10;b.user@sr.edu.sa"></textarea></label>
+  <label class="f">الدور<select id="ubRole"><option value="viewer">قارئ</option><option value="signer">موقّع</option><option value="editor">محرّر</option></select></label>
+  <div><button class="btn" id="ubGo">إضافة</button> <span id="ubMsg" class="req"></span></div>
+ </div></dialog>`);
+$("#uAdd").onclick=()=>{ if(!U.data) return toast("حدّث القائمة أولًا"); userDlg(null); };
+$("#uBulkBtn").onclick=()=>bulkAdd("","viewer");
+$("#uCsv").onclick=usersCsv; $("#uRefresh").onclick=loadUsers;
+$("#udGo").onclick=userSaveUI; $("#ubGo").onclick=bulkGo; $("#udRole").onchange=scopeVis;
+["#uQ","#uFRole","#uFStatus"].forEach(id=>$(id).addEventListener("input",renderUsers));
+$("#v-users").addEventListener("click",async e=>{
+  const b=e.target.closest("button"); if(!b||!U.data) return; const d=b.dataset;
+  const find=em=>U.data.users.find(u=>u.email===em);
+  if(d.uedit) userDlg(find(d.uedit));
+  else if(d.uadd) userDlg({email:d.uadd,name:d.uname,role:"viewer",status:"active",scope:[]});
+  else if(d.utoggle){ const u=find(d.utoggle), off=u.status!=="disabled";
+    if(off&&!confirm("إيقاف "+u.email+"؟ سيُمنع من دخول المنصة.")) return;
+    try{ await API.call("userSave",{user:Object.assign({},u,{status:off?"disabled":"active"}),originalEmail:u.email}); toast(off?"تم الإيقاف":"تم التفعيل"); await loadUsers(); }catch(err){ toast(err.message,6000); } }
+  else if(d.udel){ if(!confirm("حذف المستخدم "+d.udel+" من القائمة؟ سيعود لدور «قارئ» إن دخل المنصة.")) return;
+    try{ await API.call("userDelete",{email:d.udel}); toast("تم الحذف"); await loadUsers(); }catch(err){ toast(err.message,6000); } }
+});
 
 /* ---------- settings ---------- */
 $("#bApplyTpl").onclick=async()=>{
