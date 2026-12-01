@@ -50,6 +50,15 @@ function root_() { return DriveApp.getFolderById(PropertiesService.getScriptProp
 
 /* ================= HTTP ================= */
 function doGet(e) {
+  var prm = (e && e.parameter) || {};
+  if (prm.verify != null || String(prm.page || '').toLowerCase() === 'verify') {
+    var email = ''; try { email = sessionUser_().email; logAccess_({ email: email, name: email }); } catch (err) { }
+    var boot = { gas: true, version: APP_VERSION, user: email, admin: email ? isAdmin_(email) : false, baseUrl: ScriptApp.getService().getUrl(),
+                 params: prm.verify != null ? { verify: String(prm.verify).slice(0, 20) } : {}, logos: { sru: logo_('logo-sru.png'), ictd: logo_('logo-ictd.png'), itoc: logo_('logo-itoc.png') } };
+    var html = HtmlService.createHtmlOutputFromFile('Verify').getContent()
+      .replace('<script src="config.js"></script>', function () { return '<script>window.BOOT=' + JSON.stringify(boot).replace(/</g, '\\u003c') + ';</script>'; });
+    return HtmlService.createHtmlOutput(html).setTitle('التحقق من إجراء موقّع · ICTD Procedures v' + APP_VERSION).addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  }
   if (e && e.parameter && e.parameter.ping) return ContentService.createTextOutput(JSON.stringify({ ok: true, app: 'ICTD Procedures API', version: APP_VERSION })).setMimeType(ContentService.MimeType.JSON);
   // Full platform served from Apps Script (deployment access: sr.edu.sa domain → Google handles sign-in)
   return HtmlService.createHtmlOutputFromFile('Index')
@@ -87,6 +96,7 @@ function route_(req, user) {
   if (a === 'whoami') { logAccess_(user); return user; }
   if (a === 'list') return { policies: readPolicies_(), procedures: readProcs_() };
   if (a === 'history') return readHistory_();
+  if (a === 'get') { var g = getSop(String(req.code || '')); if (!g.ok) throw new Error(g.error); return g; }
   if (a === 'save') { need_(user, 'editor'); return { proc: saveProc_(req.proc, req.originalCode, user) }; }
   if (a === 'delete') { need_(user, 'admin'); return deleteProc_(req.code, user); }
   if (a === 'seed' || a === 'import') { need_(user, 'admin'); return seed_(req.policies, req.procedures, user, a === 'import'); }
@@ -157,6 +167,14 @@ function saveProc_(p, originalCode, user, skipPdf) {
     var row = findRow_(sh, originalCode || p.code);
     var other = findRow_(sh, p.code);
     if (other > 0 && other !== row) throw new Error('الرمز ' + p.code + ' مستخدم لإجراء آخر');
+    // e-signatures: signatures are written only by the signing actions; a signed version is read-only
+    p.signers = signersOf_(p).map(function (r) { return { role: clean_(r.role, 120), name: clean_(r.name, 160), email: norm_(r.email) }; });
+    delete p.preparedBy; delete p.reviewer; delete p.approver; delete p.sig_mode;
+    if (row > 0) {
+      var ex = JSON.parse(sh.getRange(row, PROC_COLS.indexOf('DataJSON') + 1).getValue() || '{}');
+      if (String(ex.version) === String(p.version) && (anySigned_(ex) || isFinal_(ex.code, String(ex.version))))
+        throw new Error('هذا الإصدار موقّع (كليًا أو جزئيًا) ومقفل للتعديل — أنشئ إصدارًا جديدًا للتعديل');
+    }
     p.updatedBy = user.email; p.updatedAt = new Date().toISOString();
     delete p.pdfUrl; delete p.folderUrl;
     var folder = policyFolder_(p.policy, p.policyTitle), pdfUrl = '';
@@ -263,7 +281,8 @@ function docHtml_(p) {
     h4('7. التحقق والإغلاق') + '<p>' + e_(p.closure) + '</p>' +
     h4('8. السجلات والنماذج') + '<p>' + ((p.records || []).length ? (p.records || []).map(e_).join('، ') : 'تذكرة مكتب الخدمة.') + '</p>' +
     h4('9. مؤشر قياس الأداء') + '<p>' + e_(p.kpi) + '</p>' + (p.notes ? h4('ملاحظات') + '<p>' + e_(p.notes) + '</p>' : '') +
-    h4('10. اعتماد الوثيقة') + '<table><tr><th>إعداد</th><th>مراجعة</th><th>اعتماد</th></tr><tr><td style="height:50px">' + e_(p.preparedBy) + '</td><td>' + e_(p.reviewer) + '</td><td>' + e_(p.approver) + '</td></tr></table>' +
+    h4('10. اعتماد الوثيقة') + '<table><tr><th>المرحلة</th><th>الاسم</th><th>التوقيع الإلكتروني</th></tr>' + signersOf_(p).map(function (a) {
+      var g = a.sig; return '<tr><td><b>' + e_(a.role) + '</b></td><td>' + e_(a.name) + '</td><td style="height:40px">' + (g ? '<span style="color:#1d7a46;font-weight:bold">✔ موقّع إلكترونيًا</span> — ' + e_(g.signerName) + '<br><small dir="ltr">' + e_(g.at) + '</small>' : '<span style="color:#6b5a80">بانتظار التوقيع' + (a.email ? ' — ' + e_(a.email) : '') + '</span>') + '</td></tr>'; }).join('') + '</table>' +
     '<p style="color:#6b5a80;font-size:10px;margin-top:14px" dir="ltr">' + e_(p.code) + ' · v' + e_(p.version) + ' · ' + e_(p.updatedBy) + ' · ' + e_(p.updatedAt) + ' · ICTD Procedures Platform v' + APP_VERSION + '</p></body></html>';
 }
 
