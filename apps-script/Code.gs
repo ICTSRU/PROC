@@ -178,8 +178,20 @@ function findRow_(sheet, code) {
 }
 
 /* ================= write ================= */
+/** v2.5: owners[] (role, name, email, notes); older records keep owner / ownerName / ownerEmail. */
+function ownersOf_(p) {
+  if (Array.isArray(p.owners)) return p.owners;
+  return (p.owner || p.ownerName || p.ownerEmail) ? [{ role: p.owner || '', name: p.ownerName || '', email: p.ownerEmail || '', notes: '' }] : [];
+}
+function normOwners_(p) {
+  p.owners = ownersOf_(p).map(function (o) { return { role: clean_(o.role, 160), name: clean_(o.name, 160), email: norm_(o.email).slice(0, 120), notes: String(o.notes == null ? '' : o.notes).slice(0, 1000) }; })
+    .filter(function (o) { return o.role || o.name || o.email || o.notes; });
+  delete p.ownerName; delete p.ownerEmail;
+  p.owner = p.owners.map(function (o) { return o.role || o.name; }).filter(String).join(' · ');
+}
 function saveProc_(p, originalCode, user, skipPdf) {
   validate_(p);
+  normOwners_(p);
   var lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     var sh = ss_().getSheetByName(SH.PROC);
@@ -262,7 +274,7 @@ function seed_(policies, procs, user, overwrite) {
         var ex = {}; try { ex = JSON.parse(sh.getRange(existing[p.code], PROC_COLS.indexOf('DataJSON') + 1).getValue() || '{}'); } catch (e) { }
         if (anySigned_(ex) || isFinal_(p.code, String(ex.version))) { skipped.push(p.code); return; }
       }
-      p.updatedBy = user.email; p.updatedAt = now; delete p.pdfUrl; delete p.folderUrl;
+      normOwners_(p); p.updatedBy = user.email; p.updatedAt = now; delete p.pdfUrl; delete p.folderUrl;
       var rec = [p.code, p.title, p.titleEn, p.policy, p.policyTitle, p.section, p.owner, p.status, p.version, (p.approvals || []).join(' ← '), p.sla, (p.steps || []).length, p.updatedBy, now, policyFolder_(p.policy, p.policyTitle).getUrl(), '', JSON.stringify(p)];
       if (existing[p.code]) sh.getRange(existing[p.code], 1, 1, rec.length).setValues([rec]); else add.push(rec);
       n++;
@@ -308,6 +320,7 @@ function docHtml_(p) {
     return '<table><tr>' + (num ? '<th style="width:24px">#</th>' : '') + cols.map(function (c) { return '<th>' + c[1] + '</th>'; }).join('') + '</tr>' +
       rows.map(function (r, i) { return '<tr>' + (num ? '<td style="text-align:center;font-weight:bold;color:#501e8c">' + (i + 1) + '</td>' : '') + cols.map(function (c) { return '<td>' + (e_(r[c[0]]) || '—') + '</td>'; }).join('') + '</tr>'; }).join('') + '</table>';
   };
+  var owners = ownersOf_(p);
   var appr = p.approvalRows || (p.approvals || []).map(function (a, i) { return { level: String(i + 1), role: a, when: '', duration: '' }; });
   var esc = p.escalations || (p.escalation ? [{ level: '1', condition: '', to: '', action: p.escalation }] : []);
   var steps = (p.steps || []).map(function (s) { return { action: s.action, role: s.role, duration: s.duration || '', output: s.output || '' }; });
@@ -321,7 +334,7 @@ function docHtml_(p) {
     '<tr><th ' + th + '>السياسة المرجعية</th><td>' + e_(p.policy === 'ALL' ? 'جميع السياسات' : p.policy) + ' — ' + e_(p.policyTitle) + '</td><th ' + th + '>البند</th><td>' + e_(p.section) + '</td></tr></table>' +
     H(1, 'الغرض', 'Purpose') + '<p>' + e_(p.purpose) + '</p>' +
     H(2, 'النطاق', 'Scope') + '<table><tr><th>يشمل</th><th>خارج النطاق</th></tr><tr><td style="width:50%">' + ul(p.scopeIn || p.scope) + '</td><td>' + ul(p.scopeOut) + '</td></tr></table>' +
-    H(3, 'مالك الإجراء', 'Owner') + '<table><tr><th ' + th + '>الدور</th><td>' + e_(p.owner) + '</td><th ' + th + '>الاسم</th><td>' + (e_(p.ownerName) || '—') + '</td></tr><tr><th ' + th + '>البريد</th><td colspan="3">' + (e_(p.ownerEmail) || '—') + '</td></tr></table>' +
+    H(3, owners.length > 1 ? 'ملّاك الإجراء' : 'مالك الإجراء', owners.length > 1 ? 'Owners' : 'Owner') + grid(owners, [['role', 'الدور / الصفة'], ['name', 'الاسم'], ['email', 'البريد'], ['notes', 'ملاحظات']]) +
     H(4, 'قناة الطلب والمتطلبات المسبقة', 'Request Channel &amp; Prerequisites') + '<table><tr><th ' + th + '>قناة الطلب</th><td>' + e_(p.channel) + '</td></tr><tr><th ' + th + '>المتطلبات المسبقة</th><td>' + ol(p.prerequisites) + '</td></tr></table>' +
     H(5, 'الموافقات المطلوبة', 'Required Approvals') + grid(appr, [['level', 'المستوى'], ['role', 'الجهة / الدور المعتمِد'], ['when', 'متى تُطلب'], ['duration', 'مدة الموافقة']]) +
     H(6, 'خطوات التنفيذ', 'Procedure Steps') + grid(steps, [['action', 'وصف الخطوة'], ['role', 'الدور المسؤول'], ['duration', 'المدة'], ['output', 'المخرج / السجل']], true) +

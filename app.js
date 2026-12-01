@@ -175,6 +175,7 @@ function renderPolicies(){
 const TPL_NAME = "SRU-FRM-SOP-01", TPL_VER = "3.3";
 const CLASSES = ["داخلي","عام","مقيّد","سري"], PRIOS = ["حرجة","عالية","متوسطة","منخفضة","مجدولة"];
 const TABLES = {
+  owners:{ add:{role:"",name:"",email:"",notes:""}, cols:[["role","الدور / الصفة",3],["name","الاسم",3],["email","البريد",3,"ltr"],["notes","ملاحظات",5,"ta"]] },
   approvalRows:{ add:{level:"",role:"",when:"",duration:""}, cols:[["level","المستوى",1],["role","الجهة / الدور المعتمِد",3],["when","متى تُطلب",3],["duration","مدة الموافقة",2]] },
   steps:{ add:{action:"",role:"",duration:"",output:""}, cols:[["action","وصف الخطوة",6,"ta"],["role","الدور المسؤول",3],["duration","المدة",2],["output","المخرج / السجل",3]] },
   escalations:{ add:{level:"",condition:"",to:"",action:""}, cols:[["level","المستوى",1],["condition","شرط التصعيد",3],["to","يُصعَّد إلى",3],["action","الإجراء المتوقع",3]] },
@@ -183,12 +184,20 @@ const TABLES = {
 const LISTS = ["scopeIn","scopeOut","prerequisites","verification","closureEvidence","kpis","exceptions","references"];
 
 /** Upgrades a record saved in the earlier (v1.0–1.8) template to the SOP structure — nothing is lost. */
+/** v2.5: single owner (owner / ownerName / ownerEmail) → owners[] table with notes per owner. */
+function migrateOwners(p){
+  if(!Array.isArray(p.owners)) p.owners=(p.owner||p.ownerName||p.ownerEmail)?[{role:p.owner||"",name:p.ownerName||"",email:p.ownerEmail||"",notes:""}]:[];
+  p.owners=p.owners.map(o=>({role:o.role||"",name:o.name||"",email:o.email||"",notes:o.notes||""}));
+  delete p.ownerName; delete p.ownerEmail;
+  p.owner=ownerSummary(p);
+  return p;
+}
+function ownerSummary(p){ return (p.owners||[]).map(o=>o.role||o.name).filter(Boolean).join(" · "); }
 function upgradeProc(p){
-  migrateSigners(p);
+  migrateSigners(p); migrateOwners(p);
   if(p.template) { LISTS.forEach(k=>{ if(!Array.isArray(p[k])) p[k]=[]; }); Object.keys(TABLES).forEach(k=>{ if(!Array.isArray(p[k])) p[k]=[]; }); return p; }
   p.unit=p.unit||"الإدارة التنفيذية للاتصالات وتقنية المعلومات"; p.category=p.category||""; p.classification=p.classification||"داخلي";
   p.scopeIn=p.scope?[p.scope]:[]; p.scopeOut=[];
-  p.ownerName=p.ownerName||""; p.ownerEmail=p.ownerEmail||"";
   p.prerequisites=(p.records||[]).length?["إرفاق النماذج والسجلات: "+p.records.join("، ")+"."]:[];
   p.approvalRows=(p.approvals||[]).map((a,i)=>({level:String(i+1),role:a,when:"قبل التنفيذ",duration:"يوم عمل واحد"}));
   p.steps=(p.steps||[]).map(s=>({action:s.action||"",role:s.role||"",duration:s.duration||"",output:s.output||""}));
@@ -202,7 +211,7 @@ function upgradeProc(p){
 }
 function blankProc(){const pol=state.policies[0];return upgradeProc({code:"",policy:pol.code,policyTitle:pol.title,section:"",title:"",titleEn:"",
   version:"1.0",status:"مسودة",unit:"الإدارة التنفيذية للاتصالات وتقنية المعلومات",category:"",classification:"داخلي",purpose:"",scopeIn:[""],scopeOut:[""],
-  owner:"",ownerName:"",ownerEmail:"",channel:"بوابة الخدمات (ServiceDesk Plus ESM)، بتسجيل تذكرة رسمية عبر منصة Service Desk المعتمدة حصرًا.",
+  owner:"",owners:[{role:"",name:"",email:"",notes:""}],channel:"بوابة الخدمات (ServiceDesk Plus ESM)، بتسجيل تذكرة رسمية عبر منصة Service Desk المعتمدة حصرًا.",
   prerequisites:["تسجيل الطلب كتذكرة رسمية عبر منصة Service Desk المعتمدة."],approvalRows:[{level:"—",role:"التحقق من اكتمال الطلب بواسطة مسؤول الخدمة (Service Agent)",when:"كل طلب — قبل الإسناد",duration:"ضمن زمن الخدمة"}],
   approvals:[],steps:[{action:"تقديم الطلب: ",role:"مقدم الطلب",duration:"—",output:"تذكرة مسجلة ومسندة"}],target:"",sla:"",priority:"متوسطة",timerStart:"من لحظة تسجيل التذكرة في Service Desk.",
   escalations:[{level:"1",condition:"تجاوز الزمن المستهدف دون إغلاق التذكرة",to:"مدير التشغيل",action:"إعادة الإسناد والتنبيه"}],verification:[""],closureEvidence:["حالة التذكرة «تم الحل / مغلق» في Service Desk."],kpis:[""],exceptions:["يُوثَّق كل استثناء في التذكرة مع سببه واسم المعتمِد."],references:[""],
@@ -238,7 +247,7 @@ function renderEditor(){
     ${f("unit","الإدارة / الوحدة")}<div class="row2">${f("category","فئة الخدمة")}${sel("classification","التصنيف",CLASSES)}</div>`,true)}
    ${S("1.","الغرض",f("purpose","الغرض","textarea"))}
    ${S("2.","النطاق",lst("scopeIn","يشمل")+lst("scopeOut","خارج النطاق"))}
-   ${S("3.","مالك الإجراء",f("owner","الدور")+`<div class="row2">${f("ownerName","الاسم")}${f("ownerEmail","البريد","input",'dir="ltr"')}</div>`)}
+   ${S("3.","مالك الإجراء (مالك أو أكثر)",`<div class="muted" style="font-size:12px;margin-bottom:6px">أضف مالكًا لكل جهة مسؤولة عن الإجراء، مع ملاحظات توضّح مسؤوليته أو نطاقه.</div>`+tbl("owners"))}
    ${S("4.","قناة الطلب والمتطلبات المسبقة",f("channel","قناة الطلب","textarea")+lst("prerequisites","المتطلبات المسبقة"))}
    ${S("5.","الموافقات المطلوبة",tbl("approvalRows"))}
    ${S("6.","خطوات التنفيذ",tbl("steps"),true)}
@@ -269,7 +278,7 @@ function renderLists(){
     h.innerHTML=(p[k]||[]).map((v,i)=>`<div class="listrow"><textarea rows="1" data-lk="${k}" data-li="${i}" ${dis}>${esc(v)}</textarea>${ro?"":`<button data-ldel="${k}" data-li="${i}" title="حذف">×</button>`}</div>`).join("")||'<div class="muted">—</div>';});
   $$("#panel [data-table]").forEach(h=>{const k=h.dataset.table,T=TABLES[k];
     h.innerHTML=(p[k]||[]).map((r,i)=>`<div class="trow"><div class="n">${k==="steps"?i+1:"•"}</div><div class="tcells">${T.cols.map(([c,l,w,t])=>
-      `<label style="grid-column:span ${w}"><small>${l}</small>${t==="ta"?`<textarea data-tk="${k}" data-ti="${i}" data-tc="${c}" ${dis}>${esc(r[c])}</textarea>`:`<input data-tk="${k}" data-ti="${i}" data-tc="${c}" value="${esc(r[c])}" ${dis}>`}</label>`).join("")}</div>
+      `<label style="grid-column:span ${w}"><small>${l}</small>${t==="ta"?`<textarea data-tk="${k}" data-ti="${i}" data-tc="${c}" ${dis}>${esc(r[c])}</textarea>`:`<input data-tk="${k}" data-ti="${i}" data-tc="${c}" value="${esc(r[c])}" ${t==="ltr"?'dir="ltr"':''} ${dis}>`}</label>`).join("")}</div>
       ${ro?"<div></div>":`<div class="ops"><button data-tup="${k}" data-ti="${i}" title="أعلى">▲</button><button data-tdn="${k}" data-ti="${i}" title="أسفل">▼</button><button data-tdel="${k}" data-ti="${i}" title="حذف" style="color:var(--er)">×</button></div>`}</div>`).join("")||'<div class="muted">—</div>';});
 }
 function bindEditor(){
@@ -315,6 +324,10 @@ async function saveCur(){
   if(sigLocked())return toast("هذا الإصدار موقّع ومقفل للتعديل — أنشئ إصدارًا جديدًا");
   const bad=(state.cur.signers||[]).filter(nonEmpty).find(a=>a.email&&!/^[^@\s]+@sr\.edu\.sa$/i.test(a.email));
   if(bad)return toast("بريد الموقّع يجب أن يكون حسابًا جامعيًا @sr.edu.sa: "+bad.email,5000);
+  const badO=(state.cur.owners||[]).find(o=>o.email&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(o.email).trim()));
+  if(badO)return toast("بريد المالك غير صالح: "+badO.email,5000);
+  state.cur.owners=(state.cur.owners||[]).filter(o=>o.role||o.name||o.email||o.notes).map(o=>Object.assign(o,{email:String(o.email||"").trim().toLowerCase()}));
+  state.cur.owner=ownerSummary(state.cur);
   const p=cleanProc(state.cur);
   if(!p.code.trim()||!p.title.trim())return toast("رقم الإجراء وعنوانه مطلوبان");
   if(!/^[A-Z0-9-]+$/.test(p.code))return toast("الرمز يقبل أحرفًا إنجليزية كبيرة وأرقامًا وشرطات فقط");
@@ -337,7 +350,7 @@ function docHtmlFor(p){
   const ol=a=>(a||[]).filter(Boolean).length?`<ol class="dl">${a.filter(Boolean).map(x=>`<li>${esc(x)}</li>`).join("")}</ol>`:'<span class="muted">—</span>';
   const H=(n,ar,en)=>`<h4><b>${n?n+". ":""}${ar}</b><span class="en">${en}</span></h4>`;
   const grid=(k,cls="")=>{const T=TABLES[k],rows=p[k]||[];
-    return rows.length?`<table class="t ${cls}"><thead><tr>${k==="steps"?"<th>#</th>":""}${T.cols.map(c=>`<th>${c[1]}</th>`).join("")}</tr></thead><tbody>${rows.map((r,i)=>`<tr>${k==="steps"?`<td class="n">${i+1}</td>`:""}${T.cols.map(c=>`<td>${esc(r[c[0]])||"—"}</td>`).join("")}</tr>`).join("")}</tbody></table>`:'<p class="muted">—</p>';};
+    return rows.length?`<table class="t ${cls}"><thead><tr>${k==="steps"?"<th>#</th>":""}${T.cols.map(c=>`<th>${c[1]}</th>`).join("")}</tr></thead><tbody>${rows.map((r,i)=>`<tr>${k==="steps"?`<td class="n">${i+1}</td>`:""}${T.cols.map(c=>`<td${c[3]==="ltr"?' dir="ltr" style="text-align:right"':''}>${esc(r[c[0]])||"—"}</td>`).join("")}</tr>`).join("")}</tbody></table>`:'<p class="muted">—</p>';};
   const po=policyOf(p.policy);
   return `<div class="lh"><div class="lg r"><img src="${LOGO.sru}" alt="جامعة سليمان الراجحي"></div><div class="mid"><span dir="ltr">${esc(p.code)}</span> · الإصدار ${esc(p.version)}<small>${esc(p.title)}</small></div><div class="lg l"><img src="${LOGO.ictd}" alt="ICTD"></div></div>
   <div class="ttl"><h2>${esc(p.title)||"<span class='muted'>عنوان الإجراء</span>"}</h2><div class="en">${esc(p.titleEn)}</div></div>
@@ -350,7 +363,7 @@ function docHtmlFor(p){
   </tbody></table>
   ${H(1,"الغرض","Purpose")}<p>${esc(p.purpose)||"—"}</p>
   ${H(2,"النطاق","Scope")}<table class="t two"><thead><tr><th>يشمل</th><th>خارج النطاق</th></tr></thead><tbody><tr><td>${ul(p.scopeIn)}</td><td>${ul(p.scopeOut)}</td></tr></tbody></table>
-  ${H(3,"مالك الإجراء","Owner")}<table class="kv"><tbody><tr><th>الدور</th><td>${esc(p.owner)||"—"}</td><th>الاسم</th><td>${esc(p.ownerName)||"—"}</td></tr><tr><th>البريد</th><td colspan="3" dir="ltr" style="text-align:right">${esc(p.ownerEmail)||"—"}</td></tr></tbody></table>
+  ${H(3,(p.owners||[]).length>1?"ملّاك الإجراء":"مالك الإجراء",(p.owners||[]).length>1?"Owners":"Owner")}${grid("owners","own")}
   ${H(4,"قناة الطلب والمتطلبات المسبقة","Request Channel &amp; Prerequisites")}<table class="kv"><tbody><tr><th>قناة الطلب</th><td>${esc(p.channel)||"—"}</td></tr><tr><th>المتطلبات المسبقة</th><td>${ol(p.prerequisites)}</td></tr></tbody></table>
   ${H(5,"الموافقات المطلوبة","Required Approvals")}${grid("approvalRows","appr")}
   ${H(6,"خطوات التنفيذ","Procedure Steps")}${grid("steps","steps")}
