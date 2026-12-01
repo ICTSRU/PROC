@@ -15,6 +15,8 @@ var CONFIG = {
   ASSETS_BASE: 'https://raw.githubusercontent.com/ICTSRU/PROC/main/assets/logos/'   // logos embedded in Drive PDFs
 };
 var SH = { PROC:'Procedures', STEPS:'Steps', POL:'Policies', HIST:'History', ACC:'AccessLog', USERS:'Users' };
+var STEP_COLS = ['Code', 'StepNo', 'Role', 'Action', 'Duration', 'Output'];
+var CATALOG_URL = 'https://raw.githubusercontent.com/ICTSRU/PROC/main/data/procedures.json';
 var PROC_COLS = ['Code','Title','TitleEn','PolicyCode','PolicyTitle','Section','Owner','Status','Version','Approvals','SLA','StepsCount','UpdatedBy','UpdatedAt','FolderUrl','PdfUrl','DataJSON'];
 
 /* ================= one-time setup (run from the editor) ================= */
@@ -25,7 +27,7 @@ function setup() {
   var ss = props.getProperty('SHEET_ID') ? SpreadsheetApp.openById(props.getProperty('SHEET_ID')) : SpreadsheetApp.create(CONFIG.SHEET_NAME);
   props.setProperty('SHEET_ID', ss.getId());
   ensureSheet_(ss, SH.PROC, PROC_COLS);
-  ensureSheet_(ss, SH.STEPS, ['Code','StepNo','Role','Action']);
+  ensureSheet_(ss, SH.STEPS, STEP_COLS);
   ensureSheet_(ss, SH.POL, ['Code','Title','TitleEn','Version','FolderUrl']);
   ensureSheet_(ss, SH.HIST, ['At','User','Action','Code','Version','PdfUrl']);
   ensureSheet_(ss, SH.ACC, ['Email','Name','Date','Time','Platform']);
@@ -99,6 +101,11 @@ function route_(req, user) {
   if (a === 'get') { var g = getSop(String(req.code || '')); if (!g.ok) throw new Error(g.error); return g; }
   if (a === 'save') { need_(user, 'editor'); return { proc: saveProc_(req.proc, req.originalCode, user) }; }
   if (a === 'delete') { need_(user, 'admin'); return deleteProc_(req.code, user); }
+  if (a === 'applyCatalog') {
+    need_(user, 'admin');
+    var cat = JSON.parse(UrlFetchApp.fetch(CATALOG_URL + '?t=' + Date.now()).getContentText());
+    return seed_(cat.policies, cat.procedures, user, req.overwrite !== false);
+  }
   if (a === 'seed' || a === 'import') { need_(user, 'admin'); return seed_(req.policies, req.procedures, user, a === 'import'); }
   throw new Error('Unknown action: ' + a);
 }
@@ -193,11 +200,24 @@ function validate_(p) {
   if (!/^[A-Z0-9-]+$/.test(p.code)) throw new Error('صيغة رمز الإجراء غير صحيحة');
   if (!/^\d+\.\d$/.test(String(p.version))) throw new Error('صيغة الإصدار غير صحيحة (مثال 1.0)');
 }
+function stepRows_(p) { return (p.steps || []).map(function (st, k) { return [p.code, k + 1, st.role || '', st.action || '', st.duration || '', st.output || '']; }); }
+function stepsSheet_() {
+  var s = ss_().getSheetByName(SH.STEPS);
+  if (s.getLastColumn() < STEP_COLS.length) s.getRange(1, 1, 1, STEP_COLS.length).setValues([STEP_COLS]).setBackground('#501e8c').setFontColor('#ffffff').setFontWeight('bold');
+  return s;
+}
 function writeSteps_(oldCode, p) {
-  var s = ss_().getSheetByName(SH.STEPS), v = s.getDataRange().getValues();
+  var s = stepsSheet_(), v = s.getDataRange().getValues();
   for (var i = v.length - 1; i >= 1; i--) if (v[i][0] === oldCode || v[i][0] === p.code) s.deleteRow(i + 1);
-  var rows = (p.steps || []).map(function (st, k) { return [p.code, k + 1, st.role, st.action]; });
-  if (rows.length) s.getRange(s.getLastRow() + 1, 1, rows.length, 4).setValues(rows);
+  var rows = stepRows_(p);
+  if (rows.length) s.getRange(s.getLastRow() + 1, 1, rows.length, STEP_COLS.length).setValues(rows);
+}
+/** Rewrites the whole Steps sheet from the procedures register (used after bulk updates). */
+function rebuildSteps_() {
+  var s = stepsSheet_(), rows = [];
+  readProcs_().forEach(function (p) { rows = rows.concat(stepRows_(p)); });
+  if (s.getLastRow() > 1) s.getRange(2, 1, s.getLastRow() - 1, Math.max(s.getLastColumn(), STEP_COLS.length)).clearContent();
+  if (rows.length) s.getRange(2, 1, rows.length, STEP_COLS.length).setValues(rows);
 }
 function deleteProc_(code, user) {
   var lock = LockService.getScriptLock(); lock.waitLock(20000);
@@ -223,21 +243,23 @@ function seed_(policies, procs, user, overwrite) {
     }
     var sh = ss.getSheetByName(SH.PROC), existing = {};
     sh.getRange(1, 1, Math.max(sh.getLastRow(), 1), 1).getValues().forEach(function (r, i) { if (i) existing[r[0]] = i + 1; });
-    var now = new Date().toISOString(), add = [], steps = [], n = 0;
+    var now = new Date().toISOString(), add = [], n = 0, skipped = [];
     procs.forEach(function (p) {
       if (existing[p.code] && !overwrite) return;
+      if (existing[p.code]) {     // never overwrite a version that carries signatures or a final signed copy
+        var ex = {}; try { ex = JSON.parse(sh.getRange(existing[p.code], PROC_COLS.indexOf('DataJSON') + 1).getValue() || '{}'); } catch (e) { }
+        if (anySigned_(ex) || isFinal_(p.code, String(ex.version))) { skipped.push(p.code); return; }
+      }
       p.updatedBy = user.email; p.updatedAt = now; delete p.pdfUrl; delete p.folderUrl;
       var rec = [p.code, p.title, p.titleEn, p.policy, p.policyTitle, p.section, p.owner, p.status, p.version, (p.approvals || []).join(' ← '), p.sla, (p.steps || []).length, p.updatedBy, now, policyFolder_(p.policy, p.policyTitle).getUrl(), '', JSON.stringify(p)];
       if (existing[p.code]) sh.getRange(existing[p.code], 1, 1, rec.length).setValues([rec]); else add.push(rec);
-      (p.steps || []).forEach(function (st, k) { steps.push([p.code, k + 1, st.role, st.action]); });
       n++;
     });
     if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, PROC_COLS.length).setValues(add);
-    var st = ss.getSheetByName(SH.STEPS);
-    if (overwrite && st.getLastRow() > 1) st.getRange(2, 1, st.getLastRow() - 1, 4).clearContent();
-    if (steps.length) st.getRange(st.getLastRow() + 1, 1, steps.length, 4).setValues(steps);
-    ss.getSheetByName(SH.HIST).appendRow([now, user.email, overwrite ? 'استيراد' : 'تهيئة الكتالوج', '', '', '']);
-    return { count: n };
+    SpreadsheetApp.flush && SpreadsheetApp.flush();
+    rebuildSteps_();
+    ss.getSheetByName(SH.HIST).appendRow([now, user.email, (overwrite ? 'تحديث جماعي' : 'تهيئة الكتالوج') + ' (' + n + ')' + (skipped.length ? ' — تُركت الموقّعة: ' + skipped.join('، ') : ''), '', '', '']);
+    return { count: n, skipped: skipped };
   } finally { lock.releaseLock(); }
 }
 
@@ -261,29 +283,47 @@ function logo_(file) {
 }
 function e_(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function docHtml_(p) {
-  var sru = logo_('logo-sru.png'), ictd = logo_('logo-ictd.png');
-  var img = function (src, alt) { return src ? '<img src="' + src + '" style="height:40px">' : '<b style="color:#501e8c">' + alt + '</b>'; };
-  var h4 = function (t) { var m = String(t).match(/^(\d+)\.\s*(.*)$/); return '<h4 style="color:#3a1464;border-bottom:1px solid #d9d0e8;padding:0 0 4px;margin:14px 0 6px;font-size:13px">' + (m ? '<span style="display:inline-block;width:20px;height:20px;line-height:20px;text-align:center;border-radius:10px;background:#501e8c;color:#fff;font-size:11px;margin-left:6px">' + m[1] + '</span>' + m[2] : t) + '</h4>'; };
-  var steps = (p.steps || []).map(function (s, i) { return '<tr><td style="text-align:center;font-weight:bold;color:#501e8c">' + (i + 1) + '</td><td><b>' + e_(s.role) + '</b></td><td>' + e_(s.action) + '</td></tr>'; }).join('');
-  var td = 'border:1px solid #d9d0e8;padding:5px 7px;vertical-align:top';
-  return '<html dir="rtl"><head><meta charset="utf-8"><style>body{font-family:Arial,Tahoma;font-size:11.5px;color:#241436;margin:24px}table{width:100%;border-collapse:collapse}td,th{' + td + '}th{background:#f0ebf8;color:#3a1464;text-align:right}</style></head><body>' +
-    '<table style="border:0"><tr><td style="border:0;text-align:right">' + img(sru, 'جامعة سليمان الراجحي') + '</td><td style="border:0;text-align:center;color:#501e8c;font-weight:bold">الإدارة التنفيذية للاتصالات وتقنية المعلومات<br>إجراء تشغيلي · Procedure</td><td style="border:0;text-align:left">' + img(ictd, 'ICTD') + '</td></tr></table>' +
-    '<div style="border-top:3px solid #501e8c;margin:6px 0 10px"></div>' +
-    '<div style="color:#0a6eaa;font-weight:bold">إجراء تشغيلي · Procedure</div><h2 style="margin:2px 0;color:#3a1464">' + e_(p.title) + '</h2><div dir="ltr" style="text-align:right;color:#6b5a80">' + e_(p.titleEn) + '</div>' +
-    '<table style="margin-top:8px"><tr><th>رمز الإجراء</th><td dir="ltr">' + e_(p.code) + '</td><th>الإصدار</th><td dir="ltr">v' + e_(p.version) + '</td><th>الحالة</th><td>' + e_(p.status) + '</td></tr>' +
-    '<tr><th>السياسة المرجعية</th><td colspan="3">' + e_(p.policy === 'ALL' ? 'جميع السياسات' : p.policy) + ' — ' + e_(p.policyTitle) + '</td><th>البند</th><td>' + e_(p.section) + '</td></tr>' +
-    '<tr><th>تاريخ السريان</th><td>' + e_(p.effectiveDate || '—') + '</td><th>المراجعة القادمة</th><td>' + e_(p.reviewDate || '—') + '</td><th>المالك</th><td>' + e_(p.owner) + '</td></tr></table>' +
-    h4('1. الغرض') + '<p>' + e_(p.purpose) + '</p>' + h4('2. النطاق') + '<p>' + e_(p.scope) + '</p>' +
-    h4('3. المالك وقناة الطلب') + '<p><b>مالك الإجراء:</b> ' + e_(p.owner) + '<br><b>قناة تقديم الطلب:</b> ' + e_(p.channel) + '</p>' +
-    h4('4. الموافقات المطلوبة') + '<p>' + ((p.approvals || []).length ? (p.approvals || []).map(e_).join(' ← ') : 'لا تتطلب موافقات خاصة.') + '</p>' +
-    h4('5. خطوات الإجراء') + '<table><tr><th style="width:30px">#</th><th style="width:28%">المسؤول</th><th>الإجراء</th></tr>' + steps + '</table>' +
-    h4('6. المدة المستهدفة والتصعيد') + '<p><b>المدة المستهدفة:</b> ' + e_(p.sla) + '<br><b>التصعيد:</b> ' + e_(p.escalation) + '</p>' +
-    h4('7. التحقق والإغلاق') + '<p>' + e_(p.closure) + '</p>' +
-    h4('8. السجلات والنماذج') + '<p>' + ((p.records || []).length ? (p.records || []).map(e_).join('، ') : 'تذكرة مكتب الخدمة.') + '</p>' +
-    h4('9. مؤشر قياس الأداء') + '<p>' + e_(p.kpi) + '</p>' + (p.notes ? h4('ملاحظات') + '<p>' + e_(p.notes) + '</p>' : '') +
-    h4('10. اعتماد الوثيقة') + '<table><tr><th>المرحلة</th><th>الاسم</th><th>التوقيع الإلكتروني</th></tr>' + signersOf_(p).map(function (a) {
-      var g = a.sig; return '<tr><td><b>' + e_(a.role) + '</b></td><td>' + e_(a.name) + '</td><td style="height:40px">' + (g ? '<span style="color:#1d7a46;font-weight:bold">✔ موقّع إلكترونيًا</span> — ' + e_(g.signerName) + '<br><small dir="ltr">' + e_(g.at) + '</small>' : '<span style="color:#6b5a80">بانتظار التوقيع' + (a.email ? ' — ' + e_(a.email) : '') + '</span>') + '</td></tr>'; }).join('') + '</table>' +
-    '<p style="color:#6b5a80;font-size:10px;margin-top:14px" dir="ltr">' + e_(p.code) + ' · v' + e_(p.version) + ' · ' + e_(p.updatedBy) + ' · ' + e_(p.updatedAt) + ' · ICTD Procedures Platform v' + APP_VERSION + '</p></body></html>';
+  // Drive copy saved on every edit — same structure as the page (SRU-FRM-SOP-01 v3.3)
+  var sru = logo_('logo-sru.png'), ictd = logo_('logo-ictd.png'), itoc = logo_('logo-itoc.png');
+  var img = function (src, alt, h) { return src ? '<img src="' + src + '" style="height:' + (h || 38) + 'px">' : '<b style="color:#501e8c">' + alt + '</b>'; };
+  var arr = function (v) { return Array.isArray(v) ? v.filter(function (x) { return String(x || '').trim(); }) : (v ? [v] : []); };
+  var ul = function (a) { a = arr(a); return a.length ? a.map(function (x) { return '- ' + e_(x); }).join('<br>') : '—'; };
+  var ol = function (a) { a = arr(a); return a.length ? a.map(function (x, i) { return (i + 1) + '. ' + e_(x); }).join('<br>') : '—'; };
+  var H = function (n, ar, en) { return '<div style="background:#501e8c;color:#fff;padding:5px 10px;margin:12px 0 6px;font-size:12.5px;border-radius:3px"><b>' + (n ? n + '. ' : '') + ar + '</b> <span style="float:left;font-size:10px">' + en + '</span></div>'; };
+  var th = 'style="background:#f6f2fb;color:#3a1464;text-align:right;width:17%"';
+  var grid = function (rows, cols, num) {
+    rows = rows || []; if (!rows.length) return '<p>—</p>';
+    return '<table><tr>' + (num ? '<th style="width:24px">#</th>' : '') + cols.map(function (c) { return '<th>' + c[1] + '</th>'; }).join('') + '</tr>' +
+      rows.map(function (r, i) { return '<tr>' + (num ? '<td style="text-align:center;font-weight:bold;color:#501e8c">' + (i + 1) + '</td>' : '') + cols.map(function (c) { return '<td>' + (e_(r[c[0]]) || '—') + '</td>'; }).join('') + '</tr>'; }).join('') + '</table>';
+  };
+  var appr = p.approvalRows || (p.approvals || []).map(function (a, i) { return { level: String(i + 1), role: a, when: '', duration: '' }; });
+  var esc = p.escalations || (p.escalation ? [{ level: '1', condition: '', to: '', action: p.escalation }] : []);
+  var steps = (p.steps || []).map(function (s) { return { action: s.action, role: s.role, duration: s.duration || '', output: s.output || '' }; });
+  var td = 'border:1px solid #dcd3ea;padding:5px 7px;vertical-align:top;text-align:right';
+  return '<html dir="rtl"><head><meta charset="utf-8"><style>body{font-family:Arial,Tahoma;font-size:11px;color:#241436;margin:22px}table{width:100%;border-collapse:collapse;margin:3px 0}td,th{' + td + '}th{background:#f0ebf8;color:#3a1464}</style></head><body>' +
+    '<table style="border:0"><tr><td style="border:0">' + img(sru, 'جامعة سليمان الراجحي') + '</td><td style="border:0;text-align:center;color:#6b5a80;font-size:10px">' + e_(p.code) + ' · الإصدار ' + e_(p.version) + '<br>' + e_(p.title) + '</td><td style="border:0;text-align:left">' + img(ictd, 'ICTD') + '</td></tr></table>' +
+    '<h2 style="margin:8px 0 0;font-size:18px">' + e_(p.title) + '</h2><div dir="ltr" style="text-align:right;color:#6b5a80">' + e_(p.titleEn) + '</div><div style="border-top:3px solid #501e8c;margin:6px 0 8px"></div>' +
+    '<table><tr><th ' + th + '>رقم الإجراء</th><td dir="ltr">' + e_(p.code) + '</td><th ' + th + '>الإصدار</th><td>' + e_(p.version) + '</td></tr>' +
+    '<tr><th ' + th + '>الإدارة / الوحدة</th><td>' + e_(p.unit || '') + '</td><th ' + th + '>الحالة</th><td>' + e_(p.status) + '</td></tr>' +
+    '<tr><th ' + th + '>فئة الخدمة</th><td>' + e_(p.category || '—') + '</td><th ' + th + '>التصنيف</th><td>' + e_(p.classification || 'داخلي') + '</td></tr>' +
+    '<tr><th ' + th + '>السياسة المرجعية</th><td>' + e_(p.policy === 'ALL' ? 'جميع السياسات' : p.policy) + ' — ' + e_(p.policyTitle) + '</td><th ' + th + '>البند</th><td>' + e_(p.section) + '</td></tr></table>' +
+    H(1, 'الغرض', 'Purpose') + '<p>' + e_(p.purpose) + '</p>' +
+    H(2, 'النطاق', 'Scope') + '<table><tr><th>يشمل</th><th>خارج النطاق</th></tr><tr><td style="width:50%">' + ul(p.scopeIn || p.scope) + '</td><td>' + ul(p.scopeOut) + '</td></tr></table>' +
+    H(3, 'مالك الإجراء', 'Owner') + '<table><tr><th ' + th + '>الدور</th><td>' + e_(p.owner) + '</td><th ' + th + '>الاسم</th><td>' + (e_(p.ownerName) || '—') + '</td></tr><tr><th ' + th + '>البريد</th><td colspan="3">' + (e_(p.ownerEmail) || '—') + '</td></tr></table>' +
+    H(4, 'قناة الطلب والمتطلبات المسبقة', 'Request Channel &amp; Prerequisites') + '<table><tr><th ' + th + '>قناة الطلب</th><td>' + e_(p.channel) + '</td></tr><tr><th ' + th + '>المتطلبات المسبقة</th><td>' + ol(p.prerequisites) + '</td></tr></table>' +
+    H(5, 'الموافقات المطلوبة', 'Required Approvals') + grid(appr, [['level', 'المستوى'], ['role', 'الجهة / الدور المعتمِد'], ['when', 'متى تُطلب'], ['duration', 'مدة الموافقة']]) +
+    H(6, 'خطوات التنفيذ', 'Procedure Steps') + grid(steps, [['action', 'وصف الخطوة'], ['role', 'الدور المسؤول'], ['duration', 'المدة'], ['output', 'المخرج / السجل']], true) +
+    H(7, 'زمن الإنجاز والتصعيد', 'Target Time &amp; Escalation') + '<table><tr><th ' + th + '>الزمن المستهدف</th><td>' + e_(p.target || p.sla) + '</td><th ' + th + '>الأولوية</th><td>' + e_(p.priority || '') + '</td></tr><tr><th ' + th + '>بدء احتساب الوقت</th><td colspan="3">' + e_(p.timerStart || '') + '</td></tr></table>' +
+    grid(esc, [['level', 'المستوى'], ['condition', 'شرط التصعيد'], ['to', 'يُصعَّد إلى'], ['action', 'الإجراء المتوقع']]) +
+    H(8, 'التحقق وأدلة الإغلاق', 'Verification &amp; Closure Evidence') + '<table><tr><th>طريقة التحقق</th><th>أدلة الإغلاق</th></tr><tr><td style="width:50%">' + ul(p.verification) + (arr(p.kpis).length ? '<br><b>مؤشرات الأداء والجودة:</b><br>' + ul(p.kpis) : '') + '</td><td>' + ul(p.closureEvidence || p.closure) + '</td></tr></table>' +
+    H(9, 'الاستثناءات', 'Exceptions') + '<p>' + ul(p.exceptions) + '</p>' +
+    H(10, 'المراجع', 'References') + '<p>' + ul(p.references) + '</p>' +
+    H('', 'ضبط الوثيقة والاعتماد', 'Document Control &amp; Approval') + '<table><tr><th ' + th + '>تاريخ السريان</th><td>' + (e_(p.effectiveDate) || '—') + '</td><th ' + th + '>تاريخ المراجعة القادمة</th><td>' + (e_(p.reviewDate) || '—') + '</td></tr></table>' +
+    '<table><tr>' + signersOf_(p).map(function (a) {
+      var g = a.sig; return '<td style="text-align:center;width:' + Math.floor(100 / Math.max(1, signersOf_(p).length)) + '%"><b style="color:#3a1464">' + e_(a.role) + '</b><br>' + e_(a.name) + '<br><br>' +
+        (g ? '<span style="color:#1d7a46;font-weight:bold">✔ موقّع إلكترونيًا</span><br>' + e_(g.signerName) + '<br><small dir="ltr">' + e_(g.at) + '</small>' : '<span style="color:#6b5a80">التوقيع / التاريخ</span>') + '</td>'; }).join('') + '</tr></table>' +
+    H('', 'سجل التعديلات', 'Revision History') + grid(p.revisions || [], [['version', 'الإصدار'], ['date', 'التاريخ'], ['desc', 'وصف التعديل'], ['by', 'بواسطة']]) +
+    '<table style="border:0;margin-top:10px"><tr><td style="border:0;font-size:9px;color:#6b5a80" dir="ltr">' + e_(p.code) + ' · ' + e_(p.classification || 'داخلي') + ' · الإصدار ' + e_(p.version) + '</td><td style="border:0;font-size:9px;color:#6b5a80;text-align:center">نموذج SRU-FRM-SOP-01 · إصدار النموذج 3.3 · ICTD Procedures v' + APP_VERSION + '</td><td style="border:0;text-align:left">' + img(itoc, 'ITOC', 24) + '</td></tr></table></body></html>';
 }
 
 /* Optional: generate PDFs for every procedure (run manually after seeding; resumes if it times out) */
