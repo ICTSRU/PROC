@@ -57,7 +57,10 @@ function apiSign(req) {
       default:           return { ok: false, error: 'unknown action' };
     }
   } catch (err) {
-    return { ok: false, error: String(err.message || err) };
+    const m = String(err.message || err);
+    if (/permission to call MailApp|script\.send_mail/i.test(m))
+      return { ok: false, needAuth: 'mail', error: 'صلاحية إرسال البريد غير مفعّلة بعد على حساب مالك المنصة. على المالك فتح مشروع Apps Script وتشغيل الدالة authorizeMail مرة واحدة والموافقة على الصلاحيات، ثم إعادة الإرسال.' };
+    return { ok: false, error: m };
   }
 }
 /** The verification page (Verify.html) calls this name. */
@@ -777,4 +780,15 @@ function sendSignRequest_(d, i, fromEmail, note, auto) {
   MailApp.sendEmail({ to: to, subject: 'طلب توقيع: ' + code + ' v' + ver + ' — ' + String(d.title || '').slice(0, 80) + ' | Signature request',
     htmlBody: html, name: APP_NAME + ' — ITOC', replyTo: norm_(fromEmail) || 'itoc@sr.edu.sa' });
   logSigning_(fromEmail, { action: auto ? 'request-auto' : 'request', code: code, version: ver, row: i + 1, role: a.role, signerName: a.name || to, result: 'sent to ' + to });
+}
+
+/** شغّلها مرة واحدة من محرّر Apps Script (حساب المالك) لمنح صلاحية إرسال البريد: Run ▸ authorizeMail */
+function authorizeMail() {
+  const q = MailApp.getRemainingDailyQuota();
+  const me = Session.getEffectiveUser().getEmail();
+  MailApp.sendEmail({ to: me, subject: 'تفعيل إرسال البريد — ' + APP_NAME + ' v' + APP_VERSION,
+    htmlBody: '<div dir="rtl" style="font-family:Tahoma,Arial">تم تفعيل صلاحية إرسال البريد لمنصة الإجراءات التشغيلية بنجاح. المتبقي من حصة اليوم: ' + q + ' رسالة.</div>',
+    name: APP_NAME + ' — ITOC' });
+  Logger.log('Mail authorized for ' + me + ' — remaining quota: ' + q);
+  return q;
 }
