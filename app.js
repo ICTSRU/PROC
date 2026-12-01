@@ -95,7 +95,7 @@ async function start(user,token){
     $("#uName").textContent=user.name+" · "+user.email;
     $("#uRole").textContent={admin:"مسؤول",editor:"محرر",viewer:"اطلاع"}[state.role]||state.role;
     if(!API.remote&&!IN_GAS){$("#modebar").textContent="الوضع التجريبي المحلي: التعديلات تُحفظ في هذا المتصفح فقط. لربط Google Sheet وDrive أدخل رابط Apps Script في CONFIG.API_URL.";$("#modebar").classList.remove("hidden");}
-    applyRole(); await reload(); route("catalog");
+    applyRole(); await reload(); route("catalog"); deepLink();
   }catch(e){$("#siErr").textContent=e.message;$("#signin").classList.remove("hidden");}
 }
 $("#signOut").onclick=()=>{try{google.accounts.id.disableAutoSelect();}catch(e){}
@@ -211,7 +211,7 @@ function nextCode(pol){const base=pol==="ALL"?"ICTD-GEN":pol;let n=1;const used=
 async function openProc(code){const p=state.procs.find(x=>x.code===code);if(!p)return;
   let d=clone(p),fin=null;
   if(API.remote){try{toast("جارٍ فتح الإجراء…",1200);const g=await API.call("get",{code});d=g.data;fin=g.final||null;SIG.mode=d.sig_mode||null;}catch(e){toast(e.message);}}
-  upgradeProc(d);SIG.final=fin;state.cur=d;state.curOrig=clone(d);renderEditor();route("editor");}
+  upgradeProc(d);SIG.final=fin;SIG.reqs={};state.cur=d;state.curOrig=clone(d);renderEditor();route("editor");loadReqs();}
 $("#bNew").onclick=()=>{SIG.final=null;const p=blankProc();p.code=nextCode(p.policy);state.cur=p;state.curOrig=null;renderEditor();route("editor");};
 
 /* ---------- editor (form on the right, document on the left) ---------- */
@@ -416,7 +416,7 @@ async function openSignature(enc, pin){
 const pinOk = p => p.length>=8 && /\d/.test(p) && /[A-Za-z؀-ۿ]/.test(p);
 const fmtDT = d => { const x=new Date(d); return isNaN(x)?'':x.toLocaleString('ar-SA-u-ca-gregory-nu-latn',{dateStyle:'medium',timeStyle:'short'}); };
 
-const SIG = { all:[], mine:[], admin:false, final:null, row:-1, busy:false, mode:null, defMode:'image' };
+const SIG = { all:[], mine:[], reqs:{}, admin:false, final:null, row:-1, busy:false, mode:null, defMode:'image' };
 const MODE_TXT={stamp:'نص التوقيع فقط',image:'صورة التوقيع',blur:'صورة مموّهة (واضحة في النسخة النهائية)'};
 function effMode(){ return MODE_TXT[SIG.mode]?SIG.mode:(MODE_TXT[SIG.defMode]?SIG.defMode:'image'); }
 let PDF_CLEAR=null;
@@ -441,6 +441,41 @@ function sigLocked(){ return !!state.cur && (signState().n>0 || !!SIG.final); }
 function isSaved(){ return !!(state.curOrig && state.curOrig.updatedAt && JSON.stringify(state.cur)===JSON.stringify(state.curOrig)); }
 function stripSigImgs(p){ const c=clone(p); (c.signers||[]).forEach(a=>{ if(a&&a.sig){ delete a.sig.img; delete a.sig.imgBlur; delete a.sig.hasImg; } }); return c; }
 
+const canRequest=()=>canEdit()||signersList().some(a=>String(a.email||'').trim().toLowerCase()===ME());
+function fmtReq(t){ const d=new Date(t); return isNaN(d)?String(t||''):fmtDT(d.toISOString()); }
+function pendingReq(){ return signersList().filter(a=>!a.sig&&String(a.email||'').includes('@')&&String(a.email).trim().toLowerCase()!==ME()).length; }
+async function loadReqs(){ if(!IN_GAS||!state.cur||!state.cur.code) return; try{ const r=await sapi({action:'sigReqs',code:state.cur.code}); if(r.ok){ SIG.reqs=r.reqs||{}; renderDoc(); applySignLock(); } }catch(e){} }
+function openReq(i){
+  if(!isSaved()){ toast('احفظ الإجراء أولًا ثم أرسل طلب التوقيع'); return; }
+  const list=signersList(), all=i==='all';
+  const targets= all ? list.map((a,k)=>({a,k})).filter(o=>!o.a.sig&&String(o.a.email||'').includes('@')&&String(o.a.email).trim().toLowerCase()!==ME()) : [{a:list[i],k:i}];
+  if(!targets.length){ toast('لا يوجد موقّعون بانتظار التوقيع لديهم بريد'); return; }
+  SIG.reqRow=all?'all':i;
+  $('#rqInfo').innerHTML=`<b class="code">${esc(state.cur.code)}</b> — ${esc(state.cur.title)} · الإصدار ${esc(state.cur.version)}
+    <div class="rqlist">${targets.map(o=>{const r=(SIG.reqs||{})[o.k];return `<div>✉ <b>${esc(o.a.role)}</b> — ${esc(o.a.name||'')} <span dir="ltr" class="mono">${esc(o.a.email)}</span>${r?` <small class="muted">(آخر طلب ${esc(fmtReq(r.at))})</small>`:''}</div>`;}).join('')}</div>`;
+  $('#rqNote').value=''; $('#rqMsg').textContent=''; $('#rqGo').disabled=false; dlgReq.showModal();
+}
+async function sendReq(){
+  const b=$('#rqGo'); b.disabled=true; $('#rqMsg').textContent='جارٍ الإرسال…';
+  try{
+    const req={action:'sigRequest', code:state.cur.code, note:$('#rqNote').value.trim()};
+    if(SIG.reqRow==='all') req.all=true; else req.row=SIG.reqRow;
+    const r=await sapi(req); if(!r.ok) throw new Error(r.error);
+    SIG.reqs=r.reqs||SIG.reqs; dlgReq.close(); renderDoc(); applySignLock();
+    toast('📧 أُرسل طلب التوقيع إلى: '+r.sent.join('، ')+((r.skipped||[]).length?' — تُخطّي: '+r.skipped.map(x=>x.why).join(' · '):''),7000);
+  }catch(e){ $('#rqMsg').textContent=e.message; b.disabled=false; }
+}
+async function deepLink(){
+  let code='';
+  try{
+    if(IN_GAS && window.google && google.script && google.script.url) code=await new Promise(res=>google.script.url.getLocation(l=>res((l.parameter||{}).proc||'')));
+    else code=new URLSearchParams(location.search).get('proc')||'';
+  }catch(e){}
+  code=String(code||'').trim(); if(!code) return false;
+  const p=state.procs.find(x=>x.code.toLowerCase()===code.toLowerCase());
+  if(!p){ toast('الإجراء '+code+' غير موجود',5000); return false; }
+  await openProc(p.code); return true;
+}
 function approvalHtml(p){
   const list=signersList(p);
   if(!list.length) return '<p class="muted">— لم يُحدَّد الموقّعون بعد —</p>';
@@ -463,11 +498,16 @@ function approvalHtml(p){
     const act = !IN_GAS || SIG.final ? '' :
       email && email===ME() ? (canAct?`<button class="btn sm no-print" data-sign="${i}">✍ توقيع</button>`:`<span class="await no-print">احفظ الإجراء ثم وقّع</span>`) :
       email ? `<span class="await no-print">بانتظار توقيع <span dir="ltr">${esc(email)}</span></span>` : `<span class="await no-print">لم يُحدَّد بريد الموقّع</span>`;
-    return `<div><b>${esc(a.role)}</b><span>${esc(a.name)||'&nbsp;'}</span><div class="line">التوقيع / التاريخ</div>${act}</div>`;
+    const rq=(SIG.reqs||{})[i];
+    const req = IN_GAS && !SIG.final && email && email!==ME() && canRequest() ?
+      (isSaved()?`<button class="btn sm sec no-print" data-sigreq="${i}">📧 ${rq?'إعادة إرسال طلب التوقيع':'إرسال طلب توقيع'}</button>`:'') : '';
+    const rqTxt = rq&&IN_GAS&&!SIG.final ? `<span class="reqinfo no-print">${rq.auto?'أُرسل تلقائيًا':'آخر طلب'}: ${esc(fmtReq(rq.at))}${rq.count>1?` · ${rq.count} طلبات`:''}</span>` : '';
+    return `<div><b>${esc(a.role)}</b><span>${esc(a.name)||'&nbsp;'}</span><div class="line">التوقيع / التاريخ</div>${act}${req}${rqTxt}</div>`;
   }).join('')+'</div>';
 }
 
 /* ---------- lock + status bar ---------- */
+function reqAllBtn(){ return isSaved()&&canRequest()&&pendingReq()>0 ? `<button class="btn sm" id="sbReqAll">📧 إرسال طلبات التوقيع (${pendingReq()})</button>` : ''; }
 function applySignLock(){
   const bar=$('#sigbar'); if(!bar) return;
   if(!state.cur || !IN_GAS){ bar.hidden=true; return; }
@@ -479,11 +519,11 @@ function applySignLock(){
   else if(st.all) h=`<span>✅ <b>اكتملت التوقيعات (${st.n}/${st.total})</b> — لم تصدر النسخة النهائية بعد.</span>
       <span class="tb"><button class="btn sm" id="sbFin" ${SIG.busy?'disabled':''}>${SIG.busy?'جارٍ الإصدار…':'إصدار النسخة النهائية PDF'}</button></span>`;
   else if(st.n) h=`<span>🔒 <b>مقفل للتعديل</b> — ${st.n} من ${st.total} توقيعات. للتعديل يزيل كل موقّع توقيعه برقمه السري، أو أنشئ إصدارًا جديدًا.</span>
-      <span class="tb">${canEdit()?`<button class="btn sm sec" id="sbNew">إصدار جديد للتعديل</button>`:''}</span>`;
-  else if(st.total) h=`<span>✍ التوقيعات: <b>0 / ${st.total}</b> — ${isSaved()?'يمكن للموقّعين التوقيع من خانات «اعتماد الوثيقة».':'احفظ الإجراء ليتمكن الموقّعون من التوقيع.'}</span>`;
+      <span class="tb">${reqAllBtn()}${canEdit()?`<button class="btn sm sec" id="sbNew">إصدار جديد للتعديل</button>`:''}</span>`;
+  else if(st.total) h=`<span>✍ التوقيعات: <b>0 / ${st.total}</b> — ${isSaved()?'يمكن للموقّعين التوقيع من خانات «اعتماد الوثيقة».':'احفظ الإجراء ليتمكن الموقّعون من التوقيع.'}</span><span class="tb">${reqAllBtn()}</span>`;
   bar.innerHTML=h+mode; bar.hidden=!h; bar.className='sigbar no-print'+(SIG.final?' final':st.all?' all':st.n?' part':'');
   const on=(id,fn)=>{ const el=document.getElementById(id); if(el) el.onclick=fn; };
-  on('sbDl',downloadFinal); on('sbVer',()=>openVerify(SIG.final.verifyId)); on('sbNew',newVersion); on('sbFin',()=>finalizeFlow(false));
+  on('sbReqAll',()=>openReq('all')); on('sbDl',downloadFinal); on('sbVer',()=>openVerify(SIG.final.verifyId)); on('sbNew',newVersion); on('sbFin',()=>finalizeFlow(false));
   const ms=document.getElementById('modeSel'); if(ms) ms.onchange=()=>setDisplay(ms.value);
 }
 async function setDisplay(mode){
@@ -620,6 +660,7 @@ function askPin({title, sub, change=false, verify}){
 function applyServer(r){
   const d=upgradeProc(Object.assign({}, r.data)); SIG.mode=r.data.sig_mode||SIG.mode; delete d.sig_mode;
   if(r.final!==undefined) SIG.final=r.final||null;
+  if(r.reqs) SIG.reqs=r.reqs;
   state.cur=d; state.curOrig=clone(d);
   const i=state.procs.findIndex(x=>x.code===d.code); if(i>=0) state.procs[i]=stripSigImgs(d);
   renderEditor(); renderCatalog();
@@ -646,7 +687,7 @@ async function signGo(){
     const blur=await makeBlur(img);
     const r=await sapi({action:'sign', code:state.cur.code, row:i, signerId:id, img, blur, tag:await authTag(pin,s.authSalt,s.iter), baseRev:state.curOrig.updatedAt});
     if(!r.ok){ m.textContent=r.msg||r.error||'تعذّر التوقيع'; if(r.locked) loadMySigs(); return; }
-    dlgSign.close(); applyServer(r); toast('تم التوقيع ✔ — '+(r.allSigned?'اكتملت جميع التوقيعات':'سُجّل توقيعك'),5000);
+    dlgSign.close(); applyServer(r); toast('تم التوقيع ✔ — '+(r.allSigned?'اكتملت جميع التوقيعات':'سُجّل توقيعك')+(r.notified?' — وأُرسل طلب التوقيع تلقائيًا إلى '+r.notified:''),6000);
     if(r.allSigned) finalizeFlow(true);
   }catch(e){ m.textContent=e.message; }
   finally{ $('#sgPin').value=''; $('#sgGo').disabled=false; }
@@ -859,6 +900,15 @@ function openVerify(id){ const u=CONFIG.API_URL+(id?'?verify='+encodeURIComponen
     <div><button class="btn" id="msAdd">🔒 تشفير وحفظ التوقيع</button></div>
   </div>
 </dialog>
+<dialog id="dlgReq">
+  <div class="dlg-h"><span class="grow">📧 إرسال طلب توقيع بالبريد</span><button class="btn sm" onclick="dlgReq.close()">إغلاق</button></div>
+  <div class="dlg-b">
+    <div id="rqInfo"></div>
+    <label class="f">ملاحظة للموقّع (اختياري)<textarea id="rqNote" rows="3" maxlength="500" placeholder="مثال: نرجو التوقيع قبل اجتماع الأحد"></textarea></label>
+    <div class="muted" style="font-size:12px">يصل للموقّع بريد من المنصة فيه بيانات الإجراء وزر يفتح الإجراء مباشرة للتوقيع. يُسجَّل الطلب في سجل التوقيعات.</div>
+    <div><button class="btn" id="rqGo">📧 إرسال</button> <span id="rqMsg" class="req"></span></div>
+  </div>
+</dialog>
 <dialog id="dlgSign">
   <div class="dlg-h"><span class="grow">توقيع الإجراء إلكترونيًا</span><button class="btn sm" onclick="dlgSign.close()">إغلاق</button></div>
   <div class="dlg-b">
@@ -885,13 +935,13 @@ function openVerify(id){ const u=CONFIG.API_URL+(id?'?verify='+encodeURIComponen
   <div class="dlg-b"><div class="muted">تُغلق المعاينة تلقائيًا خلال 15 ثانية.</div><img id="pvImg" alt="" draggable="false"><div><button class="btn ghost" onclick="closePrev()">إغلاق</button></div></div>
 </dialog>`);
   wirePad();
-  $('#msRefresh').onclick=loadMySigs; $('#msAdd').onclick=addSig; $('#sgGo').onclick=signGo;
+  $('#msRefresh').onclick=loadMySigs; $('#msAdd').onclick=addSig; $('#sgGo').onclick=signGo; $('#rqGo').onclick=sendReq;
   $('#sgPin').onkeydown=e=>{ if(e.key==='Enter') signGo(); };
   $('#msDefSave').onclick=()=>setDisplay($('#msDefMode').value);
   $('#dlgSigs').addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) return; const d=b.dataset;
     if(d.msprev) previewSig(d.msprev); else if(d.mspin) changeSigPin(d.mspin); else if(d.msdel) deleteSig(d.msdel); else if(d.msdelall) deleteSig(d.msdelall,true); });
   $('#doc').addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) return; const d=b.dataset;
-    if(d.sign!==undefined) signRow(+d.sign); else if(d.unsign!==undefined) unsignRow(+d.unsign); else if(d.sigshow!==undefined) showSigImg(+d.sigshow); });
+    if(d.sign!==undefined) signRow(+d.sign); else if(d.unsign!==undefined) unsignRow(+d.unsign); else if(d.sigshow!==undefined) showSigImg(+d.sigshow); else if(d.sigreq!==undefined) openReq(+d.sigreq); });
 })();
 
 /* ---------- boot ---------- */

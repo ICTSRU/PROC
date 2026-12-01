@@ -210,6 +210,10 @@ dialog::backdrop{background:rgba(36,20,54,.45)}
 .sigs .stamp .hx{font-family:monospace;font-size:9px;color:#4b7a5e}
 .sigs .btn{margin-top:6px;align-self:center}
 .sigs .await{margin-top:6px;font-size:10.5px;color:var(--mu)}
+.sigs .btn.sec[data-sigreq]{margin-top:6px}
+.sigs .reqinfo{display:block;margin-top:4px;font-size:10px;color:#7a5a00}
+.rqlist{margin-top:8px;display:grid;gap:4px;font-size:13px}
+#rqNote{width:100%;font:inherit;padding:6px;border:1px solid var(--bd);border-radius:6px}
 /* final PDF pages (A4 794×1123 px) */
 .fdoc-host{position:absolute;left:-10000px;top:0;width:794px}
 .fpage.doc{width:794px;height:1123px;box-sizing:border-box;padding:40px 48px 78px;background:#fff;color:#241436;position:relative;overflow:hidden;direction:rtl;margin:0 0 20px;font-size:13px;line-height:1.65;text-align:right;border:0;border-radius:0;box-shadow:none}
@@ -231,7 +235,7 @@ dialog::backdrop{background:rgba(36,20,54,.45)}
 /* ---------- print ---------- */
 @page{size:A4;margin:14mm}
 @media print{
- .sigbar,dialog,.sigs .btn,.sigs .await{display:none!important}
+ .sigbar,dialog,.sigs .btn,.sigs .await,.sigs .reqinfo{display:none!important}
  body{background:#fff}
  .no-print,header,.nav,.modebar,footer,.panel,#signin,#toast{display:none!important}
  main{padding:0;max-width:none}

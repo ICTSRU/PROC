@@ -52,6 +52,8 @@ function apiSign(req) {
       case 'finalPdf':   return finalPdf_(email, req);
       case 'verify':     return verifyById_(email, req.id);
       case 'verifyHash': return verifyByHash_(email, req.hash);
+      case 'sigRequest': return sigRequest_(email, req);
+      case 'sigReqs':    return { ok: true, reqs: lastRequests_(req.code) };
       default:           return { ok: false, error: 'unknown action' };
     }
   } catch (err) {
@@ -434,7 +436,15 @@ function signRow_(email, p) {
       if (!d.effectiveDate) d.effectiveDate = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
     } else if (d.status === 'مسودة' || d.status === 'مقترح') d.status = 'قيد المراجعة';
     const res = persist_(d, email, 'sign');
-    return { ok: true, data: d, rev: res.rev, allSigned: all, docHash: docHash };
+    let notified = null;
+    if (!all && AUTO_NOTIFY_NEXT) {
+      try {
+        const nx = (d.signers || []).map(function (x, k) { return { x: x, k: k }; })
+          .filter(function (o) { return o.x && !o.x.sig && String(o.x.email || '').indexOf('@') > 0; })[0];
+        if (nx) { sendSignRequest_(d, nx.k, email, '', true); notified = norm_(nx.x.email); }
+      } catch (e) { console.error('auto notify failed: ' + e); }
+    }
+    return { ok: true, data: d, rev: res.rev, allSigned: all, docHash: docHash, notified: notified, reqs: lastRequests_(code) };
   } finally { lock.releaseLock(); }
 }
 
@@ -678,4 +688,88 @@ function getVersion_(code, ver) {
   }
   const g = getSop(code);
   return g.ok && String(g.data.version) === String(ver) ? stripImgs_(g.data) : null;
+}
+
+
+/* ================= v2.1 — طلب التوقيع بالبريد / Signature request e-mail ================= */
+const AUTO_NOTIFY_NEXT = true;            // بعد كل توقيع يُرسَل طلب تلقائي لأول موقّع لم يوقّع بعد
+const REQ_COOLDOWN_MIN = 10;              // منع تكرار الطلب لنفس الخانة خلال 10 دقائق
+
+function procLink_(code) { return ScriptApp.getService().getUrl() + '?proc=' + encodeURIComponent(code); }
+
+function lastRequests_(code) {
+  const out = {};
+  try {
+    ensureSignSheets_();
+    const sh = ss_().getSheetByName(SH_SIGNLOG), n = sh.getLastRow();
+    if (n < 2) return out;
+    const start = Math.max(2, n - 1500);
+    const iA = SIGNLOG_HEADERS.indexOf('action'), iC = SIGNLOG_HEADERS.indexOf('code'), iR = SIGNLOG_HEADERS.indexOf('row'),
+          iV = SIGNLOG_HEADERS.indexOf('version'), iT = SIGNLOG_HEADERS.indexOf('timestamp'), iE = SIGNLOG_HEADERS.indexOf('email');
+    sh.getRange(start, 1, n - start + 1, SIGNLOG_HEADERS.length).getDisplayValues().forEach(function (r) {
+      if (!/^request/.test(r[iA]) || norm_(r[iC]) !== norm_(code)) return;
+      const k = String(Number(r[iR]) - 1);
+      out[k] = { at: r[iT], by: r[iE], version: r[iV], count: ((out[k] && out[k].count) || 0) + 1, auto: r[iA] === 'request-auto' };
+    });
+  } catch (e) { console.error(e); }
+  return out;
+}
+
+function sigRequest_(email, p) {
+  const code = String(p.code || '').trim(), note = clean_(p.note, 500);
+  const g = getSop(code); if (!g.ok) throw new Error(g.error);
+  const d = g.data;
+  if (g.final) throw new Error('هذا الإصدار نهائي وموقّع — لا حاجة لطلب توقيع');
+  const signers = d.signers || [];
+  const isSigner = signers.some(function (a) { return a && norm_(a.email) === norm_(email); });
+  const role = roleOf_(norm_(email));
+  if (!(role === 'admin' || role === 'editor' || isSigner)) throw new Error('إرسال طلبات التوقيع متاح للمحرّرين والمشرفين وموقّعي الإجراء فقط');
+  const rows = p.all ? signers.map(function (a, i) { return i; }) : [Number(p.row)];
+  const sent = [], skipped = [];
+  const cache = CacheService.getScriptCache();
+  rows.forEach(function (i) {
+    const a = signers[i];
+    if (!a) return;
+    const to = norm_(a.email);
+    if (a.sig) { if (!p.all) skipped.push({ row: i, why: 'موقّع مسبقًا' }); return; }
+    if (p.all && to === norm_(email)) return;            // لا يُرسَل طلب للمُرسِل نفسه
+    if (to.indexOf('@') < 1) { skipped.push({ row: i, why: 'لا يوجد بريد للموقّع (' + (a.role || '') + ')' }); return; }
+    if (!/@sr\.edu\.sa$/.test(to)) { skipped.push({ row: i, why: 'البريد خارج نطاق sr.edu.sa: ' + to }); return; }
+    const ck = 'req|' + norm_(code) + '|' + d.version + '|' + i;
+    if (cache.get(ck) && !isAdmin_(email)) { skipped.push({ row: i, why: 'أُرسل طلب لـ ' + to + ' قبل أقل من ' + REQ_COOLDOWN_MIN + ' دقائق' }); return; }
+    sendSignRequest_(d, i, email, note, false);
+    cache.put(ck, '1', REQ_COOLDOWN_MIN * 60);
+    sent.push(to);
+  });
+  if (!sent.length && skipped.length) return { ok: false, error: skipped.map(function (x) { return x.why; }).join(' · '), skipped: skipped };
+  return { ok: true, sent: sent, skipped: skipped, reqs: lastRequests_(code), quota: MailApp.getRemainingDailyQuota() };
+}
+
+function sendSignRequest_(d, i, fromEmail, note, auto) {
+  const a = d.signers[i], to = norm_(a.email), code = d.code, ver = String(d.version || '');
+  const esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  const link = procLink_(code);
+  const done = (d.signers || []).filter(function (x) { return x && x.sig; }).length, total = (d.signers || []).length;
+  const html = '<div dir="rtl" style="font-family:Tahoma,Arial;color:#241436;max-width:640px;border:1px solid #e3dcef;border-radius:10px;overflow:hidden">' +
+    '<div style="background:linear-gradient(90deg,#3a1464,#1e3c8c);color:#fff;padding:14px 18px"><b style="font-size:16px">طلب توقيع إلكتروني على إجراء تشغيلي</b><br><small dir="ltr">Electronic signature request</small></div>' +
+    '<div style="padding:16px 18px">' +
+    '<p>السلام عليكم ' + esc(a.name || '') + '،</p>' +
+    '<p>' + (auto ? 'وصل الإجراء التالي إلى مرحلة توقيعكم بعد اكتمال التوقيع السابق.' : 'يرجى التكرم بمراجعة الإجراء التالي وتوقيعه إلكترونيًا.') + '</p>' +
+    '<table style="border-collapse:collapse;font-size:13px;width:100%">' +
+    '<tr><td style="padding:6px;border:1px solid #e3dcef;background:#f6f2fb;width:34%">رمز الإجراء</td><td style="padding:6px;border:1px solid #e3dcef" dir="ltr"><b>' + esc(code) + '</b></td></tr>' +
+    '<tr><td style="padding:6px;border:1px solid #e3dcef;background:#f6f2fb">عنوان الإجراء</td><td style="padding:6px;border:1px solid #e3dcef">' + esc(d.title) + '</td></tr>' +
+    '<tr><td style="padding:6px;border:1px solid #e3dcef;background:#f6f2fb">الإصدار</td><td style="padding:6px;border:1px solid #e3dcef">' + esc(ver) + '</td></tr>' +
+    '<tr><td style="padding:6px;border:1px solid #e3dcef;background:#f6f2fb">مرحلة توقيعكم</td><td style="padding:6px;border:1px solid #e3dcef"><b>' + esc(a.role) + '</b></td></tr>' +
+    '<tr><td style="padding:6px;border:1px solid #e3dcef;background:#f6f2fb">التوقيعات المكتملة</td><td style="padding:6px;border:1px solid #e3dcef">' + done + ' من ' + total + '</td></tr>' +
+    '<tr><td style="padding:6px;border:1px solid #e3dcef;background:#f6f2fb">مُرسِل الطلب</td><td style="padding:6px;border:1px solid #e3dcef" dir="ltr">' + esc(fromEmail) + '</td></tr>' +
+    '</table>' +
+    (note ? '<p style="background:#fff8e1;border:1px solid #f0dc9c;border-radius:6px;padding:8px 10px"><b>ملاحظة المُرسِل:</b> ' + esc(note) + '</p>' : '') +
+    '<p style="text-align:center;margin:18px 0"><a href="' + link + '" style="background:#501e8c;color:#fff;text-decoration:none;padding:10px 22px;border-radius:6px;font-weight:bold">فتح الإجراء والتوقيع ✍</a></p>' +
+    '<p style="font-size:12px;color:#6b5a80">يتطلب التوقيع حساب الجامعة <span dir="ltr">@sr.edu.sa</span> وتوقيعك المشفّر المسجّل في المنصة مع رقمه السري. إن لم يكن لديك توقيع مسجّل فاختر «توقيعاتي» من المنصة لإضافته أولًا.</p>' +
+    '<hr style="border:none;border-top:1px solid #e3dcef"><p style="font-size:12px;color:#6b5a80" dir="ltr">Please review and e-sign procedure <b>' + esc(code) + ' v' + esc(ver) + '</b> (' + esc(a.role) + '). Link: <a href="' + link + '">' + link + '</a></p>' +
+    '<p style="font-size:12px;color:#6b5a80">' + APP_NAME + ' — مركز عمليات تقنية المعلومات (ITOC)<br>الإدارة التنفيذية للاتصالات وتقنية المعلومات — جامعة سليمان الراجحي</p>' +
+    '</div></div>';
+  MailApp.sendEmail({ to: to, subject: 'طلب توقيع: ' + code + ' v' + ver + ' — ' + String(d.title || '').slice(0, 80) + ' | Signature request',
+    htmlBody: html, name: APP_NAME + ' — ITOC', replyTo: norm_(fromEmail) || 'itoc@sr.edu.sa' });
+  logSigning_(fromEmail, { action: auto ? 'request-auto' : 'request', code: code, version: ver, row: i + 1, role: a.role, signerName: a.name || to, result: 'sent to ' + to });
 }
