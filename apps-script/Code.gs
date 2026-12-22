@@ -99,7 +99,11 @@ function route_(req, user) {
   var a = req.action;
   if (a === 'whoami') { logAccess_(user); return user; }
   if (/^ai[A-Z]/.test(a)) return aiRoute_(a, req, user);      // AI forms + AI-REG (Forms.gs)
-  if (a === 'list') return { policies: readPolicies_(), procedures: readProcs_() };
+  if (a === 'list') {
+    var synced = null;
+    if (user.role === 'admin') { try { synced = syncCatalog_(user, !!req.forceSync); } catch (e) { console.error('catalog sync: ' + e); } }
+    return { policies: readPolicies_(), procedures: readProcs_(), synced: synced };
+  }
   if (a === 'history') return readHistory_();
   if (a === 'get') { var g = getSop(String(req.code || '')); if (!g.ok) throw new Error(g.error); return g; }
   if (a === 'save') {
@@ -287,6 +291,35 @@ function seed_(policies, procs, user, overwrite) {
     ss.getSheetByName(SH.HIST).appendRow([now, user.email, (overwrite ? 'تحديث جماعي' : 'تهيئة الكتالوج') + ' (' + n + ')' + (skipped.length ? ' — تُركت الموقّعة: ' + skipped.join('، ') : ''), '', '', '']);
     return { count: n, skipped: skipped };
   } finally { lock.releaseLock(); }
+}
+
+/* ================= automatic catalogue sync (v2.7) =================
+ * When an admin opens the platform (at most every 6 h, or on demand), procedures added to data/procedures.json
+ * on GitHub are added to the sheet. Codes already synced once are never re-added, so a procedure deleted on purpose
+ * stays deleted. Existing procedures are never overwritten here. */
+function syncCatalog_(user, force) {
+  var cache = CacheService.getScriptCache();
+  if (!force && cache.get('catsync')) return null;
+  cache.put('catsync', '1', 6 * 3600);
+  var cat = JSON.parse(UrlFetchApp.fetch(CATALOG_URL + '?t=' + Date.now()).getContentText());
+  if (!cat || !Array.isArray(cat.procedures)) return null;
+  var props = PropertiesService.getScriptProperties(), raw = props.getProperty('CATALOG_SYNCED');
+  var have = {}; readProcs_().forEach(function (p) { have[p.code] = 1; });
+  var pols = {}; readPolicies_().forEach(function (p) { pols[p.code] = 1; });
+  var done = raw ? JSON.parse(raw) : null, doneSet = {};
+  if (done) done.forEach(function (c) { doneSet[c] = 1; });
+  // first run: only procedures of policies the sheet does not have yet count as new
+  var fresh = cat.procedures.filter(function (p) { return !have[p.code] && (done ? !doneSet[p.code] : !pols[p.policy]); });
+  var newPols = cat.policies.filter(function (p) { return !pols[p.code]; });
+  var res = null;
+  if (fresh.length || newPols.length) {
+    var allPols = readPolicies_().map(function (p) { return { code: p.code, title: p.title, titleEn: p.titleEn, version: p.version }; });
+    newPols.forEach(function (p) { allPols.push(p); });
+    res = seed_(allPols, fresh, user, false);
+    res.policies = newPols.map(function (p) { return p.code; });
+  }
+  props.setProperty('CATALOG_SYNCED', JSON.stringify(cat.procedures.map(function (p) { return p.code; }).concat(done || []).filter(function (c, i, a) { return a.indexOf(c) === i; })));
+  return res;
 }
 
 /* ================= Drive ================= */

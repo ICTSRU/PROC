@@ -115,6 +115,7 @@ async function reload(){
   const d=await API.call("list");
   state.policies=d.policies||[];state.procs=(d.procedures||[]).sort(sortProc);
   fillFilters();renderCatalog();renderPolicies();
+  if(d.synced&&d.synced.count) toast(`أُضيف ${d.synced.count} إجراء جديد من الكتالوج تلقائيًا`+((d.synced.policies||[]).length?` مع السياسة ${d.synced.policies.join("، ")}`:""),8000);
 }
 function polIndex(code){if(code==="ALL")return 999;const i=state.policies.findIndex(p=>p.code===code);return i<0?998:i;}
 function sortProc(a,b){return polIndex(a.policy)-polIndex(b.policy)||a.code.localeCompare(b.code);}
