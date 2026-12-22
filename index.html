@@ -86,6 +86,30 @@ tr.off td{opacity:.6}
 .uscope label{display:flex;gap:6px;align-items:flex-start}
 table.perm td:not(:first-child),table.perm th:not(:first-child){text-align:center}
 .ulock{font-size:11px;color:var(--mu)}
+.aitabs{display:flex;gap:6px;border-bottom:2px solid var(--bd);margin-bottom:14px}
+.aitabs button{background:none;border:none;padding:9px 16px;font:inherit;font-weight:700;color:var(--mu);cursor:pointer;border-bottom:3px solid transparent;margin-bottom:-2px}
+.aitabs button.on{color:var(--p);border-bottom-color:var(--p)}
+#v-aiforms .lead{color:var(--mu);font-size:13.5px;margin:0 0 12px}
+.aicards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.aicard{background:#fff;border:1px solid var(--bd);border-top:3px solid var(--p);border-radius:8px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.aicard.lock{opacity:.6}.aicard .btn{align-self:flex-start;margin-top:auto}
+.aic-h{display:flex;justify-content:space-between;font-size:12px}
+.aip{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:700;white-space:nowrap}
+.aip.ok{background:#e5f6ee;color:#14663e}.aip.bad{background:#fde8e6;color:#b3261e}.aip.new{background:#e3ecff;color:#1e3c8c}.aip.mid{background:#fff4d6;color:#7a5a00}
+dialog.wide{width:min(880px,96vw)}
+.aiform{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin:10px 0}
+.aiform .f:has(textarea),.aiform .f:has(.aichk),.aiform .aiyn,.aiform .ualert{grid-column:1/-1}
+@media(max-width:700px){.aiform{grid-template-columns:1fr}}
+.dlg-b .f>span{font-weight:700;font-size:13px}
+.aichk{display:flex;flex-wrap:wrap;gap:4px 14px;font-weight:400;font-size:13px;margin-top:4px}
+.aiyn{display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px dashed var(--bd);padding:4px 0}
+.aiyn>div{display:flex;gap:12px;font-size:13px;font-weight:400}
+.dlg-b input[type=date],.dlg-b input[type=email],.dlg-b select{padding:6px 8px;border:1px solid var(--bd);border-radius:6px;font:inherit}
+.avmeta{display:flex;flex-wrap:wrap;gap:8px 16px;font-size:12.5px;margin-bottom:10px}
+.avt th{width:34%}
+.avadmin{background:#faf7fd;border:1px solid var(--bd);border-radius:8px;padding:12px;margin-top:12px;display:grid;gap:8px}
+.avadmin h4,.avlog h4{margin:0;color:var(--p)}
+.avlog{margin-top:12px;display:grid;gap:6px;font-size:13px}.avlog>div{border-right:3px solid var(--bd);padding-right:8px}
 .code{font-family:Consolas,monospace;direction:ltr;unicode-bidi:isolate;color:var(--p);font-weight:700;white-space:nowrap}
 .muted{color:var(--mu);font-size:12.5px}
 .chip{display:inline-block;border-radius:999px;padding:1px 9px;font-size:11.5px;font-weight:700;background:var(--pl);color:var(--p);white-space:nowrap}
@@ -311,6 +335,7 @@ dialog::backdrop{background:rgba(36,20,54,.45)}
  <button data-v="editor">محرر الإجراء</button>
  <button data-v="policies">التغطية حسب السياسة</button>
  <button data-v="history" data-admin>سجل التعديلات</button>
+ <button data-v="aiforms">النماذج الإلكترونية</button>
  <button data-v="users" data-admin>المستخدمون والصلاحيات</button>
  <button data-v="settings" data-admin>الإعدادات</button>
  <button id="navSigs" class="hidden" style="margin-inline-start:auto">✍ توقيعاتي</button>
@@ -352,6 +377,13 @@ dialog::backdrop{background:rgba(36,20,54,.45)}
  <section id="v-history" class="view hidden">
   <div class="toolbar"><button class="btn sec" id="bHist">تحديث</button></div>
   <div class="tablewrap"><table class="grid" id="histTbl"><thead><tr><th>التاريخ</th><th>المستخدم</th><th>الإجراء</th><th>الرمز</th><th>الإصدار</th><th>ملف Drive</th></tr></thead><tbody></tbody></table></div>
+ </section>
+
+ <!-- ===== AI electronic forms + AI-REG ===== -->
+ <section id="v-aiforms" class="view hidden">
+  <div class="uhead"><div><h2>النماذج الإلكترونية وسجل أنظمة الذكاء الاصطناعي</h2><span class="muted">سياسة استخدام الذكاء الاصطناعي في التعليم (SRU-AI) — النماذج AI-F01…AI-F07 وسجل AI-REG</span></div></div>
+  <div class="aitabs"><button data-ait="new" class="on">تقديم نموذج</button><button data-ait="list">الطلبات</button><button data-ait="reg">سجل AI-REG</button></div>
+  <div id="aiBody"></div>
  </section>
 
  <!-- ===== Users & permissions ===== -->

@@ -122,7 +122,7 @@ function sortProc(a,b){return polIndex(a.policy)-polIndex(b.policy)||a.code.loca
 /* ---------- routing ---------- */
 function route(v){$$(".view").forEach(s=>s.classList.add("hidden"));$("#v-"+v).classList.remove("hidden");
   $$(".nav button").forEach(b=>b.classList.toggle("on",b.dataset.v===v));
-  if(v==="history")loadHistory(); if(v==="users")loadUsers(); if(v==="editor"&&!state.cur)renderEditor(); if(v==="settings")$("#setInfo").textContent=API.remote?"متصل بالخادم: "+CONFIG.API_URL:"غير متصل بخادم (وضع محلي).";}
+  if(v==="history")loadHistory(); if(v==="users")loadUsers(); if(v==="aiforms")aiInit(); if(v==="editor"&&!state.cur)renderEditor(); if(v==="settings")$("#setInfo").textContent=API.remote?"متصل بالخادم: "+CONFIG.API_URL:"غير متصل بخادم (وضع محلي).";}
 $$(".nav button[data-v]").forEach(b=>b.onclick=()=>route(b.dataset.v));
 
 /* ---------- catalog ---------- */
@@ -386,6 +386,185 @@ async function loadHistory(){try{const h=await API.call("history");
   $("#histTbl tbody").innerHTML=h.map(x=>`<tr><td class="en">${esc(String(x.at).replace("T"," ").slice(0,16))}</td><td class="en">${esc(x.user)}</td><td>${esc(x.action)}</td><td><span class="code">${esc(x.code)}</span></td><td class="en">${x.version?"v"+esc(x.version):""}</td><td>${x.pdfUrl?`<a href="${esc(x.pdfUrl)}" target="_blank" rel="noopener">PDF</a>`:""}</td></tr>`).join("")||'<tr><td colspan="6" class="empty">لا توجد سجلات</td></tr>';}catch(e){toast(e.message);}}
 $("#bHist").onclick=loadHistory;
 
+/* ---------- AI electronic forms AI-F01…F07 + AI-REG register (v2.6) ---------- */
+const AIF={meta:null,list:null,reg:null,tab:"new",cur:null,form:null};
+const YN=["نعم","لا","لا ينطبق"];
+const AI_SCHEMA={
+ "AI-F01":{who:"مالك النظام / الجهة الطالبة",fields:[
+  ["sysName","اسم النظام أو الأداة","text",1],["vendor","المزوّد / الجهة المطوّرة","text",1],["version","الإصدار أو الباقة","text"],
+  ["unit","الجهة الطالبة","text",1],["ownerEmail","بريد مالك النظام","email",1],
+  ["purpose","الغرض من الاستخدام","ta",1],
+  ["domain","مجال الاستخدام","select",1,["التعليم والتعلم","التقييم الآلي","التوجيه الأكاديمي","البحث العلمي","العمليات الإدارية واتخاذ القرار"]],
+  ["users","الفئات المستفيدة","multi",1,["الطلبة","أعضاء هيئة التدريس","الإداريون","الباحثون","جهات خارجية"]],
+  ["dataTypes","البيانات التي يعالجها","multi",1,["لا بيانات شخصية","بيانات شخصية أساسية","بيانات أكاديمية / درجات","بيانات حساسة","بيانات بحثية"]],
+  ["automatedDecision","هل يصدر قرارات؟","select",1,["لا","توصيات فقط","قرار مؤثر مع مراجعة بشرية","قرار مؤثر آلي"]],
+  ["hosting","مكان استضافة البيانات","select",1,["داخل الجامعة","سحابة داخل المملكة","سحابة خارج المملكة","غير معروف"]],
+  ["trainsOnData","هل يستخدم المزوّد بيانات الجامعة لتدريب نماذجه؟","select",0,["لا","نعم","غير معروف"]],
+  ["mfa","يدعم المصادقة الثنائية ودخول SSO","select",0,["نعم","لا","غير معروف"]],
+  ["docs","روابط وثائق المزوّد (الشروط، الخصوصية، شهادات الأمان)","ta"],["startDate","تاريخ الاستخدام المقترح","date"],["notes","ملاحظات","ta"]]},
+ "AI-F02":{who:"لجنة المتابعة",fields:[
+  ["systemId","النظام في سجل AI-REG","sys",1],
+  ["reviewType","نوع المراجعة","select",1,["تقييم قبل الاعتماد","مراجعة دورية","بسبب شكوى","بعد تغيير جوهري"]],
+  ["explainable","المخرجات قابلة للتفسير للمستخدم","yn",1],["humanReview","توجد مراجعة بشرية للقرارات المؤثرة","yn",1],
+  ["diverseData","بيانات التدريب متنوعة وممثِّلة","yn",1],["groupsTested","اختُبرت النتائج بين الفئات (الجنس، الخلفية …)","yn",1],
+  ["userNotice","المستخدمون مُبلَّغون باستخدام الذكاء الاصطناعي","yn",1],["appealChannel","توجد قناة تفسير واعتراض (AI-F04 / AI-F07)","yn",1],
+  ["sampleSize","حجم العينة","text"],["method","منهجية القياس والفروق المرصودة","ta"],
+  ["result","النتيجة","select",1,["لا تحيز","تحيز محدود يتطلب تصحيحًا","تحيز جوهري — إيقاف القرار الآلي"]],
+  ["actions","الإجراءات التصحيحية","ta"],["reviewDate","تاريخ المراجعة","date",1]]},
+ "AI-F03":{who:"صاحب البيانات",fields:[
+  ["systemId","النظام المعني (إن كان معروفًا)","sys",0],
+  ["requestType","نوع الطلب","select",1,["اطلاع على بياناتي","تصحيح بياناتي","حذف بياناتي"]],
+  ["requesterType","صفة مقدم الطلب","select",1,["طالب","عضو هيئة تدريس","موظف"]],
+  ["uniId","الرقم الجامعي أو الوظيفي","text"],["details","وصف البيانات المطلوبة","ta",1],["correction","البيانات الصحيحة (لطلب التصحيح)","ta"]]},
+ "AI-F04":{who:"المستخدم المتأثر بالقرار",fields:[
+  ["systemId","النظام الذي صدر عنه القرار","sys",0],["decisionDesc","وصف القرار","text",1],["course","المقرر أو الخدمة (إن وجد)","text"],
+  ["decisionDate","تاريخ القرار","date",1],["notifiedDate","تاريخ الإبلاغ بالقرار","date"],
+  ["requestType","المطلوب","select",1,["تفسير القرار فقط","تفسير ومراجعة بشرية"]],["reasons","أسباب الطلب","ta",1]]},
+ "AI-F05":{who:"الباحث",fields:[
+  ["projectTitle","عنوان المشروع البحثي","text",1],["pi","الباحث الرئيس","text",1],["team","فريق البحث","text"],["college","الكلية / القسم","text",1],
+  ["tools","أدوات الذكاء الاصطناعي المستخدمة","ta",1],["systemId","النظام في AI-REG (إن وجد)","sys",0],
+  ["dataSource","مصدر البيانات","ta",1],["personalData","هل يتضمن بيانات شخصية؟","select",1,["نعم","لا"]],
+  ["deidentification","طريقة إزالة الهوية","ta",1],["consent","أسلوب الحصول على موافقة المشاركين","ta",1],
+  ["storage","مكان تخزين البيانات","select",0,["داخل الجامعة","سحابة داخل المملكة","سحابة خارج المملكة"]],
+  ["startDate","تاريخ البدء","date"],["endDate","تاريخ الانتهاء","date"]]},
+ "AI-F06":{who:"لجنة المتابعة",fields:[
+  ["violatorEmail","بريد المخالف","email",1],["violatorType","صفة المخالف","select",1,["طالب","عضو هيئة تدريس","موظف","مزوّد / جهة خارجية"]],
+  ["systemId","النظام المعني","sys",0],["incidentDate","تاريخ المخالفة","date",1],["description","وصف المخالفة","ta",1],
+  ["evidence","الأدلة (روابط، سجلات، لقطات)","ta"],["severity","الدرجة المبدئية","select",1,["بسيطة","متوسطة","جسيمة"]],
+  ["repeated","مخالفة متكررة خلال 12 شهرًا","select",0,["لا","نعم"]],["interimSuspension","إيقاف وقائي للصلاحية","select",0,["لا","نعم"]]]},
+ "AI-F07":{who:"صاحب القرار المستأنف عليه",fields:[
+  ["refId","رقم الطلب أو القرار المستأنف عليه","text",1],
+  ["decisionType","نوع القرار","select",1,["قرار بيانات (PR03)","قرار آلي (PR07)","إجراء تصحيحي (PR11)"]],
+  ["decisionDate","تاريخ الإبلاغ بالقرار","date",1],["systemId","النظام المعني (إن وجد)","sys",0],["reasons","أسباب الاستئناف","ta",1],["docs","المستندات الداعمة (روابط)","ta"]]}
+};
+const AI_ADMIN={
+ "AI-F01":[["risk","تصنيف الخطورة المعتمد","select",["منخفضة","متوسطة","عالية"]],["secRef","مرجع تقرير التقييم الأمني","text"],["privacyRef","مرجع تقرير أثر الخصوصية","text"],["legalRef","مرجع الرأي القانوني","text"],["conditions","شروط الاعتماد أو أسباب الرفض","ta"]],
+ "AI-F06":[["finalSeverity","الدرجة النهائية","select",["بسيطة","متوسطة","جسيمة"]],["action","الإجراء التصحيحي","ta"],["suspensionUntil","تعليق الصلاحية حتى","date"]],
+ "AI-F07":[["hearing","ملخص الاستماع إلى الأطراف","ta"]]
+};
+function aiRisk(d){const dt=d.dataTypes||[],ad=d.automatedDecision||"";
+  if(dt.includes("بيانات حساسة")||dt.includes("بيانات أكاديمية / درجات")||/مؤثر/.test(ad))return "عالية";
+  if(dt.includes("بيانات شخصية أساسية")||dt.includes("بيانات بحثية")||/خارج|غير معروف/.test(d.hosting||"")||d.trainsOnData==="نعم")return "متوسطة";return "منخفضة";}
+const aiPill=s=>{const c=/مرفوض|موقوف|ملغ|أُلغي|إيقاف|جسيم|عالية|متأخرة/.test(s)?"bad":/معتمد|موافقة|منفّذ|مكتمل|مغلق|أُيّد|تم التفسير|أُكّد|منخفضة|في موعدها/.test(s)?"ok":/جديد/.test(s)?"new":"mid";return `<span class="aip ${c}">${esc(s||"—")}</span>`;};
+async function aiInit(){
+  if(!API.remote){$("#aiBody").innerHTML='<p class="muted">النماذج الإلكترونية متاحة من داخل المنصة المتصلة بالخادم فقط.</p>';return;}
+  try{ if(!AIF.meta) AIF.meta=await API.call("aiMeta"); await aiLoadReg(true); aiTab(AIF.tab); }catch(e){toast(e.message,6000);}
+}
+async function aiLoadReg(silent){ try{AIF.reg=await API.call("aiRegList");}catch(e){ if(!silent) toast(e.message,6000); AIF.reg={items:[],stats:{}}; } }
+function aiTab(t){AIF.tab=t;$$("#v-aiforms .aitabs button").forEach(b=>b.classList.toggle("on",b.dataset.ait===t));
+  if(t==="new")aiRenderNew(); else if(t==="list")aiLoadList(); else aiRenderReg();}
+function aiRenderNew(){const M=AIF.meta;
+  $("#aiBody").innerHTML=`<p class="lead">اختر النموذج المطلوب. كل نموذج مرتبط بإجراء من دليل إجراءات سياسة الذكاء الاصطناعي، ويُسجَّل في سجل الطلبات، ويغذّي سجل الأنظمة AI-REG عند اعتماده.</p>
+  <div class="aicards">${Object.entries(M.forms).map(([k,f])=>{const lock=f.committee&&!M.committee;return `<div class="aicard${lock?" lock":""}">
+   <div class="aic-h"><span class="code">${k}</span><span class="muted">${f.proc}</span></div><b>${esc(f.title)}</b>
+   <div class="muted" style="font-size:12px">يعبّئه: ${esc(AI_SCHEMA[k].who)}${f.days?` · المدة المستهدفة ${f.days} يومًا`:""}</div>
+   <button class="btn sm" data-aifill="${k}" ${lock?"disabled title='للجنة المتابعة فقط'":""}>${lock?"🔒 للجنة المتابعة":"تعبئة النموذج"}</button></div>`;}).join("")}</div>`;}
+function aiSysOptions(sel,req){const it=(AIF.reg&&AIF.reg.items)||[];
+  return `<option value="">${req?"— اختر النظام —":"غير محدد"}</option>`+it.map(s=>`<option value="${esc(s.SystemID)}" ${s.SystemID===sel?"selected":""}>${esc(s.SystemID)} — ${esc(s.Name)}</option>`).join("");}
+function aiFieldHtml([k,l,t,req,opts],v,pre){const id=`${pre}_${k}`,R=req?' <span class="req">*</span>':"";v=v==null?"":v;
+  if(t==="ta")return `<label class="f"><span>${esc(l)}${R}</span><textarea id="${id}" rows="3" maxlength="4000">${esc(v)}</textarea></label>`;
+  if(t==="select")return `<label class="f"><span>${esc(l)}${R}</span><select id="${id}"><option value="">—</option>${opts.map(o=>`<option ${o===v?"selected":""}>${esc(o)}</option>`).join("")}</select></label>`;
+  if(t==="sys")return `<label class="f"><span>${esc(l)}${R}</span><select id="${id}">${aiSysOptions(v,req)}</select></label>`;
+  if(t==="multi")return `<div class="f"><span>${esc(l)}${R}</span><div class="aichk" id="${id}">${opts.map(o=>`<label><input type="checkbox" value="${esc(o)}" ${(v||[]).includes(o)?"checked":""}> ${esc(o)}</label>`).join("")}</div></div>`;
+  if(t==="yn")return `<div class="f aiyn"><span>${esc(l)}${R}</span><div id="${id}">${YN.map(o=>`<label><input type="radio" name="${id}" value="${o}" ${o===v?"checked":""}> ${o}</label>`).join("")}</div></div>`;
+  return `<label class="f"><span>${esc(l)}${R}</span><input id="${id}" type="${t==="date"?"date":t==="email"?"email":"text"}" ${t==="email"?'dir="ltr"':""} value="${esc(v)}" maxlength="400"></label>`;}
+function aiRead(fields,pre){const d={};fields.forEach(([k,,t])=>{const el=$(`#${pre}_${k}`);if(!el)return;
+  if(t==="multi")d[k]=[...el.querySelectorAll("input:checked")].map(i=>i.value); else if(t==="yn"){const c=el.querySelector("input:checked");d[k]=c?c.value:"";} else d[k]=el.value.trim();});return d;}
+function aiFill(k){const S=AI_SCHEMA[k],f=AIF.meta.forms[k];AIF.form=k;
+  $("#afTitle").textContent=`${k} — ${f.title}`;
+  $("#afSub").innerHTML=`الإجراء المرجعي <span class="code">${f.proc}</span> · الحقول المعلَّمة بـ <span class="req">*</span> مطلوبة`;
+  const pre={ownerEmail:ME(),unit:"",reviewDate:today()};
+  $("#afBody").innerHTML=S.fields.map(fd=>aiFieldHtml(fd,pre[fd[0]],"af")).join("")+(k==="AI-F01"?'<div class="ualert" id="afRisk"></div>':"");
+  $("#afMsg").textContent="";$("#afGo").disabled=false;
+  if(k==="AI-F01"){const upd=()=>{const r=aiRisk(aiRead(S.fields,"af"));$("#afRisk").innerHTML=`تصنيف الخطورة المقترح: ${aiPill(r)} — يحدد التقييمات المطلوبة في الإجراء SRU-AI-PR01، وتعتمده لجنة المتابعة.`;};
+    $("#afBody").addEventListener("change",upd);upd();}
+  dlgAiForm.showModal();}
+async function aiSubmit(){const k=AIF.form,S=AI_SCHEMA[k],d=aiRead(S.fields,"af");
+  const miss=S.fields.filter(([key,,t,req])=>req&&!(Array.isArray(d[key])?d[key].length:d[key])).map(f=>f[1]);
+  if(miss.length){$("#afMsg").textContent="أكمل الحقول المطلوبة: "+miss.join("، ");return;}
+  if(k==="AI-F01")d.suggestedRisk=aiRisk(d);
+  $("#afGo").disabled=true;$("#afMsg").textContent="جارٍ الإرسال…";
+  try{const r=await API.call("aiSubmit",{form:k,data:d});dlgAiForm.close();toast(`تم تقديم الطلب ${r.id} ✔${r.due?" — الموعد المستهدف "+r.due:""}`,7000);aiTab("list");}
+  catch(e){$("#afMsg").textContent=e.message;$("#afGo").disabled=false;}}
+async function aiLoadList(){$("#aiBody").innerHTML='<p class="muted">جارٍ التحميل…</p>';
+  try{AIF.list=await API.call("aiList");aiRenderList();}catch(e){$("#aiBody").innerHTML=`<p class="req">${esc(e.message)}</p>`;}}
+function aiRenderList(){const L=AIF.list,M=AIF.meta,st=L.stats;
+  const tot=Object.values(st).reduce((a,s)=>({t:a.t+s.total,o:a.o+s.open,d:a.d+s.overdue}),{t:0,o:0,d:0});
+  const q=($("#aiQ")||{}).value||"",ff=($("#aiFF")||{}).value||"",fs=($("#aiFS")||{}).value||"";
+  $("#aiBody").innerHTML=`<div class="kpis"><div class="kpi"><b>${tot.t}</b><span>${L.committee?"إجمالي الطلبات":"طلباتي"}</span></div><div class="kpi"><b>${tot.o}</b><span>مفتوحة</span></div><div class="kpi"><b style="color:var(--er)">${tot.d}</b><span>متأخرة عن الموعد</span></div>
+   ${Object.entries(st).filter(([,s])=>s.total).map(([k,s])=>`<div class="kpi"><b>${s.open}/${s.total}</b><span>${k} مفتوح/الكل</span></div>`).join("")}</div>
+   <div class="toolbar ufilters"><input id="aiQ" placeholder="بحث بالرقم أو العنوان أو البريد…" value="${esc(q)}">
+   <select id="aiFF"><option value="">كل النماذج</option>${Object.keys(M.forms).map(k=>`<option ${k===ff?"selected":""}>${k}</option>`).join("")}</select>
+   <select id="aiFS"><option value="">كل الحالات</option><option value="open" ${fs==="open"?"selected":""}>مفتوحة</option><option value="overdue" ${fs==="overdue"?"selected":""}>متأخرة</option><option value="final" ${fs==="final"?"selected":""}>منتهية</option></select>
+   <button class="btn sm sec" id="aiCsv">تصدير CSV</button></div>
+   <div class="tablewrap"><table class="grid"><thead><tr><th>الرقم</th><th>النموذج</th><th>العنوان</th><th>الحالة</th><th>النظام</th><th>مقدم الطلب</th><th>التقديم</th><th>الموعد</th><th></th></tr></thead><tbody id="aiRows"></tbody></table></div>`;
+  const rows=L.items.filter(x=>(!ff||x.form===ff)&&(!fs||(fs==="open"?M.open.includes(x.status):fs==="overdue"?x.overdue:!M.open.includes(x.status)))&&(!q||[x.id,x.title,x.by,x.systemId].join(" ").toLowerCase().includes(q.toLowerCase())));
+  $("#aiRows").innerHTML=rows.map(x=>`<tr><td class="mono">${esc(x.id)}</td><td><span class="code">${x.form}</span></td><td>${esc(x.title)}</td><td>${aiPill(x.status)}</td><td class="mono">${esc(x.systemId||"—")}</td>
+    <td dir="ltr" style="font-size:12px">${esc(x.by)}</td><td>${esc(x.at)}</td><td${x.overdue?' style="color:var(--er);font-weight:700"':""}>${esc(x.due||"—")}${x.overdue?" ⚠":""}</td><td><button class="btn sm sec" data-aiview="${esc(x.id)}">عرض</button></td></tr>`).join("")||'<tr><td colspan="9" class="muted">لا توجد طلبات</td></tr>';
+  ["#aiQ","#aiFF","#aiFS"].forEach(id=>$(id).addEventListener(id==="#aiQ"?"input":"change",()=>{const pos=$("#aiQ").selectionStart;aiRenderList();if(id==="#aiQ"){$("#aiQ").focus();$("#aiQ").setSelectionRange(pos,pos);}}));
+  $("#aiCsv").onclick=()=>aiCsv(["ID","Form","Title","Status","SystemID","SubmittedBy","SubmittedAt","DueDate","Overdue"],rows.map(x=>[x.id,x.form,x.title,x.status,x.systemId,x.by,x.at,x.due,x.overdue?"نعم":""]),"AI-Forms");}
+function aiCsv(head,rows,name){const csv="\ufeff"+[head].concat(rows).map(r=>r.map(v=>`"${String(v==null?"":v).replace(/"/g,'""')}"`).join(",")).join("\r\n");
+  dl(new Blob([csv],{type:"text/csv;charset=utf-8"}),`${name}_v${APP_VERSION}_${today()}.csv`);}
+function aiValHtml(t,v){if(Array.isArray(v))return v.map(esc).join("، ")||"—";return esc(v||"—").replace(/\n/g,"<br>");}
+async function aiView(id){try{const x=await API.call("aiGet",{id});AIF.cur=x;const S=AI_SCHEMA[x.form],f=AIF.meta.forms[x.form],M=AIF.meta;
+  $("#avTitle").textContent=`${x.id} — ${f.title}`;
+  const sys=(AIF.reg.items||[]).find(s=>s.SystemID===x.systemId);
+  let h=`<div class="avmeta"><span>${aiPill(x.status)}</span><span>الإجراء <span class="code">${f.proc}</span></span><span>قُدّم ${esc(x.at)} من <span dir="ltr">${esc(x.by)}</span></span><span>الموعد ${esc(x.due||"—")}</span>${sys?`<span>النظام <b>${esc(sys.SystemID)}</b> ${esc(sys.Name)}</span>`:""}</div>
+   <table class="t kv avt"><tbody>${S.fields.map(([k,l,t])=>`<tr><th>${esc(l)}</th><td>${t==="sys"?esc(x.data[k]||"—"):aiValHtml(t,x.data[k])}</td></tr>`).join("")}${x.data.suggestedRisk?`<tr><th>الخطورة المقترحة</th><td>${aiPill(x.data.suggestedRisk)}</td></tr>`:""}</tbody></table>`;
+  if(M.committee){const A=AI_ADMIN[x.form]||[];
+   h+=`<div class="avadmin"><h4>إجراء لجنة المتابعة</h4>
+    <label class="f">الحالة<select id="avStatus">${M.open.concat(f.finals).map(s=>`<option ${s===x.status?"selected":""}>${s}</option>`).join("")}</select></label>
+    ${x.form!=="AI-F01"?`<label class="f">ربط بنظام في AI-REG<select id="avSys">${aiSysOptions(x.systemId,false)}</select></label>`:""}
+    ${A.map(([k,l,t,o])=>aiFieldHtml([k,l,t,0,o],(x.admin||{})[k]||(k==="risk"?x.data.suggestedRisk:""),"av")).join("")}
+    <label class="f">ملاحظة (تصل لمقدم الطلب عند تغيير الحالة)<textarea id="avNote" rows="2" maxlength="1000"></textarea></label>
+    <label><input type="checkbox" id="avInternal"> ملاحظة داخلية — لا تُرسل لمقدم الطلب</label>
+    <div><button class="btn" id="avGo">حفظ</button> <span id="avMsg" class="req"></span></div>
+    ${x.form==="AI-F01"?'<p class="muted" style="font-size:12px">عند اختيار «معتمد» أو «معتمد مشروط» يُقيَّد النظام تلقائيًا في سجل AI-REG مع موعد مراجعة العدالة (6 أشهر للخطورة العالية، 12 شهرًا لغيرها).</p>':""}
+    ${x.form==="AI-F02"?'<p class="muted" style="font-size:12px">عند «مكتمل» يُحدَّث تاريخ مراجعة العدالة في AI-REG، وتُوقف النتيجة «تحيز جوهري» النظام تلقائيًا.</p>':""}</div>`;}
+  h+=`<div class="avlog"><h4>سجل الطلب</h4>${(x.log||[]).slice().reverse().map(l=>`<div><b>${esc(l.action)}</b> <span class="muted" dir="ltr">${esc(l.by)} · ${esc(fmtDT(l.at))}</span>${l.internal?' <span class="aip mid">داخلية</span>':""}${l.note?`<div>${esc(l.note)}</div>`:""}</div>`).join("")}</div>`;
+  $("#avBody").innerHTML=h; const go=$("#avGo"); if(go) go.onclick=aiUpdateUI; dlgAiView.showModal();}catch(e){toast(e.message,6000);}}
+async function aiUpdateUI(){const x=AIF.cur,A=AI_ADMIN[x.form]||[];
+  const req={id:x.id,status:$("#avStatus").value,note:$("#avNote").value.trim(),internal:$("#avInternal").checked,admin:aiRead(A.map(a=>[a[0],a[1],a[2]]),"av")};
+  if($("#avSys")) req.systemId=$("#avSys").value;
+  $("#avGo").disabled=true;$("#avMsg").textContent="جارٍ الحفظ…";
+  try{const r=await API.call("aiUpdate",req);dlgAiView.close();toast("تم التحديث ✔"+(r.reg?" — "+r.reg:""),7000);await aiLoadReg(true);aiTab(AIF.tab);}
+  catch(e){$("#avMsg").textContent=e.message;$("#avGo").disabled=false;}}
+function aiPrint(){const x=AIF.cur;if(!x)return;const S=AI_SCHEMA[x.form],f=AIF.meta.forms[x.form];const w=window.open("","_blank");if(!w)return toast("اسمح بالنوافذ المنبثقة للطباعة");
+  w.document.write(`<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>${x.id}</title><style>body{font-family:Tahoma,Arial;margin:24px;color:#241436}h2{color:#501e8c;margin:0}table{border-collapse:collapse;width:100%;margin-top:12px}th,td{border:1px solid #d9cfe8;padding:6px 8px;font-size:12.5px;vertical-align:top;text-align:right}th{background:#f4effa;width:32%}.hd{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #501e8c;padding-bottom:8px}img{height:40px}</style></head><body>
+   <div class="hd"><img src="${LOGO.sru}"><div style="text-align:center"><h2>${esc(f.title)}</h2><div>${x.form} · ${esc(x.id)} · الإجراء ${f.proc}</div></div><img src="${LOGO.ictd}"></div>
+   <table><tr><th>الحالة</th><td>${esc(x.status)}</td></tr><tr><th>مقدم الطلب</th><td>${esc(x.by)} — ${esc(x.at)}</td></tr><tr><th>النظام</th><td>${esc(x.systemId||"—")}</td></tr>
+   ${S.fields.map(([k,l,t])=>`<tr><th>${esc(l)}</th><td>${aiValHtml(t,x.data[k])}</td></tr>`).join("")}</table>
+   <p style="font-size:11px;color:#6b5a80">منصة الإجراءات التشغيلية v${APP_VERSION} — طُبع ${new Date().toLocaleString("ar-SA")}</p><script>onload=()=>print()<\/script></body></html>`);w.document.close();}
+function aiRenderReg(){const R=AIF.reg||{items:[],stats:{}},st=R.stats||{};
+  $("#aiBody").innerHTML=`<p class="lead">سجل أنظمة الذكاء الاصطناعي المعتمدة AI-REG: يُقيَّد كل نظام تلقائيًا عند اعتماد طلبه (AI-F01)، وتُحدَّث مراجعات العدالة من AI-F02، وتُحتسب الحالات المرتبطة من بقية النماذج.</p>
+   <div class="kpis">${[["الأنظمة المقيدة",st.total],["معتمدة ونشطة",st.active],["عالية الخطورة",st.high],["موقوفة",st.suspended],["مراجعة خلال 30 يومًا",st.dueSoon],["مراجعات متأخرة",st.overdue],["حالات مفتوحة",st.openCases]].map(([a,b])=>`<div class="kpi"><b>${b||0}</b><span>${a}</span></div>`).join("")}</div>
+   <div class="toolbar"><button class="btn sm sec" id="regCsv">تصدير CSV</button><button class="btn sm ghost" id="regRef">تحديث</button></div>
+   <div class="tablewrap"><table class="grid"><thead><tr><th>الرمز</th><th>النظام</th><th>المالك</th><th>الخطورة</th><th>الحالة</th><th>الاعتماد</th><th>مراجعة العدالة القادمة</th><th>الحالات</th><th></th></tr></thead><tbody>
+   ${R.items.map(s=>`<tr><td class="mono">${esc(s.SystemID)}</td><td><b>${esc(s.Name)}</b><div class="muted" style="font-size:12px">${esc(s.Vendor)} · ${esc(s.Hosting||"")}</div></td>
+    <td style="font-size:12px">${esc(s.OwnerUnit)}<div dir="ltr">${esc(s.OwnerEmail)}</div></td><td>${aiPill(s.Risk)}</td><td>${aiPill(s.Status)}</td>
+    <td style="font-size:12px"><a href="#" data-aiview="${esc(s.ApprovalRef)}">${esc(s.ApprovalRef)}</a><div class="muted">${esc(s.ApprovedAt)}</div></td>
+    <td>${esc(s.NextReview||"—")} ${s.reviewState?aiPill(s.reviewState):""}</td><td>${+s.OpenCases||0} / ${+s.TotalCases||0}</td>
+    <td>${R.canEdit?`<button class="btn sm sec" data-regedit="${esc(s.SystemID)}">تعديل</button>`:""}</td></tr>`).join("")||'<tr><td colspan="9" class="muted">لا توجد أنظمة مقيدة بعد — تُقيَّد عند اعتماد أول طلب AI-F01.</td></tr>'}</tbody></table></div>`;
+  $("#regCsv").onclick=()=>aiCsv(["SystemID","Name","Vendor","OwnerUnit","OwnerEmail","Risk","Status","ApprovalRef","ApprovedAt","LastFairnessReview","NextReview","OpenCases","TotalCases"],R.items.map(s=>[s.SystemID,s.Name,s.Vendor,s.OwnerUnit,s.OwnerEmail,s.Risk,s.Status,s.ApprovalRef,s.ApprovedAt,s.LastFairnessReview,s.NextReview,s.OpenCases,s.TotalCases]),"AI-REG");
+  $("#regRef").onclick=async()=>{await aiLoadReg();aiRenderReg();};}
+function regEdit(id){const s=AIF.reg.items.find(x=>x.SystemID===id);if(!s)return;AIF.regCur=s;
+  $("#rgTitle").textContent=`${s.SystemID} — ${s.Name}`;
+  $("#rgBody").innerHTML=[["Name","اسم النظام","text"],["Vendor","المزوّد","text"],["OwnerUnit","الجهة المالكة","text"],["OwnerEmail","بريد المالك","email"],["Hosting","الاستضافة","text"],
+    ["Risk","الخطورة","select",0,["منخفضة","متوسطة","عالية"]],["Status","الحالة","select",0,AIF.reg.statuses],["NextReview","موعد مراجعة العدالة القادمة","date"],["Conditions","شروط الاعتماد","ta"]]
+    .map(fd=>aiFieldHtml(fd,s[fd[0]],"rg")).join("")+'<label class="f">سبب التعديل<input id="rgNote" maxlength="300"></label>';
+  $("#rgMsg").textContent="";dlgAiReg.showModal();}
+async function regSave(){const s=AIF.regCur,sys={SystemID:s.SystemID};["Name","Vendor","OwnerUnit","OwnerEmail","Hosting","Risk","Status","NextReview","Conditions"].forEach(k=>sys[k]=$("#rg_"+k).value.trim());
+  try{await API.call("aiRegSave",{system:sys,note:$("#rgNote").value.trim()});dlgAiReg.close();toast("تم تحديث السجل ✔");await aiLoadReg();aiRenderReg();}catch(e){$("#rgMsg").textContent=e.message;}}
+document.body.insertAdjacentHTML("beforeend",`
+<dialog id="dlgAiForm" class="wide"><div class="dlg-h"><span class="grow" id="afTitle"></span><button class="btn sm" onclick="dlgAiForm.close()">إغلاق</button></div>
+ <div class="dlg-b"><div class="muted" id="afSub" style="font-size:12px"></div><div class="aiform" id="afBody"></div><div><button class="btn" id="afGo">إرسال النموذج</button> <span id="afMsg" class="req"></span></div></div></dialog>
+<dialog id="dlgAiView" class="wide"><div class="dlg-h"><span class="grow" id="avTitle"></span><button class="btn sm sec" id="avPrint">طباعة / PDF</button> <button class="btn sm" onclick="dlgAiView.close()">إغلاق</button></div><div class="dlg-b" id="avBody"></div></dialog>
+<dialog id="dlgAiReg"><div class="dlg-h"><span class="grow" id="rgTitle"></span><button class="btn sm" onclick="dlgAiReg.close()">إغلاق</button></div>
+ <div class="dlg-b"><div id="rgBody"></div><div><button class="btn" id="rgGo">حفظ</button> <span id="rgMsg" class="req"></span></div></div></dialog>`);
+$("#afGo").onclick=aiSubmit;$("#avPrint").onclick=aiPrint;$("#rgGo").onclick=regSave;
+$("#v-aiforms").addEventListener("click",e=>{const b=e.target.closest("[data-ait],[data-aifill],[data-aiview],[data-regedit]");if(!b)return;e.preventDefault();const d=b.dataset;
+  if(d.ait)aiTab(d.ait);else if(d.aifill)aiFill(d.aifill);else if(d.aiview)aiView(d.aiview);else if(d.regedit)regEdit(d.regedit);});
+
 /* ---------- users & permissions (v2.4) ---------- */
 const ROLE_AR={admin:"مشرف",editor:"محرّر",signer:"موقّع",viewer:"قارئ"};
 const U={data:null,edit:null};
@@ -597,8 +776,11 @@ async function sendReq(){
 async function deepLink(){
   let code='';
   try{
-    if(IN_GAS && window.google && google.script && google.script.url) code=await new Promise(res=>google.script.url.getLocation(l=>res((l.parameter||{}).proc||'')));
-    else code=new URLSearchParams(location.search).get('proc')||'';
+    let prm={};
+    if(IN_GAS && window.google && google.script && google.script.url) prm=await new Promise(res=>google.script.url.getLocation(l=>res(l.parameter||{})));
+    else prm=Object.fromEntries(new URLSearchParams(location.search));
+    if(prm.page==='aiforms'){ route('aiforms'); return true; }
+    code=prm.proc||'';
   }catch(e){}
   code=String(code||'').trim(); if(!code) return false;
   const p=state.procs.find(x=>x.code.toLowerCase()===code.toLowerCase());

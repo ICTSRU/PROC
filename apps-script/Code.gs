@@ -34,6 +34,7 @@ function setup() {
   var u = ensureSheet_(ss, SH.USERS, USER_COLS);
   if (u.getLastRow() < 2) CONFIG.ADMINS.forEach(function (e) { u.appendRow([e, 'admin', '', '', 'active', '', 'مشرف أساسي', 'setup', '', '', '']); });
   usersSheet_();
+  aiSheets_();
   var def = ss.getSheetByName('Sheet1') || ss.getSheetByName('ورقة1'); if (def && ss.getSheets().length > 1) ss.deleteSheet(def);
   var root = props.getProperty('ROOT_ID') ? DriveApp.getFolderById(props.getProperty('ROOT_ID')) : DriveApp.createFolder(CONFIG.ROOT_FOLDER);
   props.setProperty('ROOT_ID', root.getId());
@@ -97,6 +98,7 @@ function doPost(e) {
 function route_(req, user) {
   var a = req.action;
   if (a === 'whoami') { logAccess_(user); return user; }
+  if (/^ai[A-Z]/.test(a)) return aiRoute_(a, req, user);      // AI forms + AI-REG (Forms.gs)
   if (a === 'list') return { policies: readPolicies_(), procedures: readProcs_() };
   if (a === 'history') return readHistory_();
   if (a === 'get') { var g = getSop(String(req.code || '')); if (!g.ok) throw new Error(g.error); return g; }
